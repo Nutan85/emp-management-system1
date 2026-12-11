@@ -3,5 +3,7 @@ dist
 server/uploads/*
 !server/uploads/.gitkeep
 .env
+.env.*
+!.env.example
 *.log
 .DS_Store
