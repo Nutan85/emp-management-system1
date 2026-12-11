@@ -1,12 +1,101 @@
 import { Router } from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { promises as fs } from 'fs';
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import User, { netBalance } from '../models/User.js';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import Task from '../models/Task.js';
+import Leave from '../models/Leave.js';
+import AdvancePayment from '../models/AdvancePayment.js';
+import Expense from '../models/Expense.js';
+import Attendance from '../models/Attendance.js';
+import Payroll from '../models/Payroll.js';
+import { requireAuth, requireAdmin, requireManagerOrAdmin } from '../middleware/auth.js';
+import { upload } from '../middleware/upload.js';
+import { managesEmployee } from '../utils/team.js';
+import { summarizeLeaves } from '../utils/leaveBalance.js';
+import { computePayroll, normalizeMonth } from '../utils/payroll.js';
+import { startOfDay, toDateKey } from '../utils/time.js';
 
 const router = Router();
-router.use(requireAuth, requireAdmin);
+router.use(requireAuth);
+
+const UPLOAD_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'uploads');
+
+async function removeUploadedPhoto(url) {
+  if (!String(url || '').startsWith('/uploads/')) return;
+  const filename = path.basename(url);
+  await fs.unlink(path.join(UPLOAD_DIR, filename)).catch(() => {});
+}
 
 const LOCKED = new Set(['admin@kpindustries.com', 'employee@kpindustries.com']);
+const STAFF_ROLES = ['employee', 'manager', 'admin'];
+const EMPLOYEE_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{1,39}$/;
+
+// Fields an employee (or manager) may maintain on their own profile.
+const SELF_FIELDS = [
+  'phone',
+  'altPhone',
+  'address',
+  'emergencyContactName',
+  'emergencyContactPhone',
+  'bankName',
+  'accountHolderName',
+  'accountNumber',
+  'ifscCode',
+  'upiId',
+  'panNumber',
+  'aadhaarNumber',
+];
+
+function parseJoiningDate(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function normalizeEmployeeCode(value) {
+  const code = String(value || '').trim();
+  if (!EMPLOYEE_CODE_PATTERN.test(code)) {
+    throw Object.assign(
+      new Error('Employee code must be 2–40 characters using letters, numbers, dots, dashes or underscores'),
+      { status: 400 },
+    );
+  }
+  return code;
+}
+
+async function assertEmployeeCodeAvailable(code, excludeId) {
+  const filter = { $or: [{ employeeId: code }, { employeeCode: code }] };
+  if (excludeId) filter._id = { $ne: excludeId };
+  const existing = await User.findOne(filter).select('_id');
+  if (existing) {
+    throw Object.assign(new Error(`Employee code "${code}" is already in use`), { status: 409 });
+  }
+}
+
+function duplicateUserMessage(error) {
+  const field = Object.keys(error?.keyPattern || error?.keyValue || {})[0];
+  if (field === 'employeeCode' || field === 'employeeId') {
+    return 'This employee code is already in use';
+  }
+  if (field === 'email') return 'This email is already linked to another account';
+  return 'Email or employee code already exists';
+}
+
+async function resolveManagerId(value) {
+  const id = String(value || '').trim();
+  if (!id) return null;
+  const manager = mongoose.isValidObjectId(id)
+    ? await User.findOne({ _id: id, role: 'manager' }).select('_id')
+    : null;
+  if (!manager) {
+    throw Object.assign(new Error('Selected reporting manager does not exist'), { status: 400 });
+  }
+  return manager._id;
+}
 
 function money(body, current = {}) {
   const read = (field) => {
@@ -26,15 +115,21 @@ async function nextEmployeeId() {
   return String(max + 1);
 }
 
-router.get('/', async (req, res, next) => {
+router.get('/', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const search = String(req.query.search || '').trim();
-    const filter = { role: 'employee' };
+    const role = String(req.query.role || '').trim();
+    const filter =
+      req.user.role === 'manager'
+        ? { role: 'employee', managerId: req.user.id }
+        : { role: { $in: STAFF_ROLES } };
+    if (req.user.role !== 'manager' && STAFF_ROLES.includes(role)) filter.role = role;
     if (search) {
       filter.$or = [
         { name: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
         { email: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
         { employeeId: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
+        { employeeCode: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
         { designation: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
       ];
     }
@@ -45,21 +140,40 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-router.post('/', async (req, res, next) => {
+router.post('/', requireAdmin, async (req, res, next) => {
   try {
     const name = String(req.body.name || '').trim();
     const email = String(req.body.email || '').toLowerCase().trim();
     const password = String(req.body.password || 'Employee@123');
+    const role = STAFF_ROLES.includes(req.body.role) ? req.body.role : 'employee';
     if (!name || !email) return res.status(400).json({ message: 'Name and email are required' });
     if (password.length < 6) return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    const requestedCode = String(req.body.employeeCode ?? req.body.employeeId ?? '').trim();
+    const employeeCode = normalizeEmployeeCode(requestedCode || (await nextEmployeeId()));
+    await assertEmployeeCodeAvailable(employeeCode);
     const employee = await User.create({
-      employeeId: String(req.body.employeeId || '').trim() || (await nextEmployeeId()),
+      employeeId: employeeCode,
+      employeeCode,
       name,
       email,
       password: await bcrypt.hash(password, 10),
-      role: 'employee',
+      mustChangePassword: true,
+      role,
+      managerId: role === 'employee' ? await resolveManagerId(req.body.managerId) : null,
       designation: String(req.body.designation || 'SERVICE ENGINEER').trim(),
       phone: String(req.body.phone || '').trim(),
+      altPhone: String(req.body.altPhone || '').trim(),
+      address: String(req.body.address || '').trim(),
+      emergencyContactName: String(req.body.emergencyContactName || '').trim(),
+      emergencyContactPhone: String(req.body.emergencyContactPhone || '').trim(),
+      bankName: String(req.body.bankName || '').trim(),
+      accountHolderName: String(req.body.accountHolderName || '').trim(),
+      accountNumber: String(req.body.accountNumber || '').trim(),
+      ifscCode: String(req.body.ifscCode || '').trim(),
+      upiId: String(req.body.upiId || '').trim(),
+      panNumber: String(req.body.panNumber || '').trim(),
+      aadhaarNumber: String(req.body.aadhaarNumber || '').trim(),
+      joiningDate: parseJoiningDate(req.body.joiningDate) ?? undefined,
       branch: String(req.body.branch || 'Mumbai HQ').trim(),
       department: String(req.body.department || 'Engineering').trim(),
       salaryTemplate: String(req.body.salaryTemplate || 'Standard Monthly').trim(),
@@ -69,19 +183,30 @@ router.post('/', async (req, res, next) => {
     });
     res.status(201).json({ employee });
   } catch (error) {
-    if (error.code === 11000) return res.status(409).json({ message: 'Email or employee ID already exists' });
+    if (error.code === 11000) return res.status(409).json({ message: duplicateUserMessage(error) });
     next(error);
   }
 });
 
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const employee = await User.findOne({ _id: req.params.id, role: 'employee' });
-    if (!employee) return res.status(404).json({ message: 'Employee not found' });
+    const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
+    if (!employee) return res.status(404).json({ message: 'User not found' });
     const editable = [
       'name',
       'designation',
       'phone',
+      'altPhone',
+      'address',
+      'emergencyContactName',
+      'emergencyContactPhone',
+      'bankName',
+      'accountHolderName',
+      'accountNumber',
+      'ifscCode',
+      'upiId',
+      'panNumber',
+      'aadhaarNumber',
       'branch',
       'department',
       'salaryTemplate',
@@ -90,32 +215,194 @@ router.put('/:id', async (req, res, next) => {
     for (const field of editable) {
       if (req.body[field] !== undefined) employee[field] = String(req.body[field]).trim();
     }
+    const joiningDate = parseJoiningDate(req.body.joiningDate);
+    if (joiningDate !== undefined) employee.joiningDate = joiningDate;
+    const requestedCode = String(req.body.employeeCode ?? req.body.employeeId ?? '').trim();
+    if (
+      requestedCode &&
+      requestedCode !== employee.employeeCode &&
+      requestedCode !== employee.employeeId
+    ) {
+      const employeeCode = normalizeEmployeeCode(requestedCode);
+      await assertEmployeeCodeAvailable(employeeCode, employee._id);
+      employee.employeeId = employeeCode;
+      employee.employeeCode = employeeCode;
+    }
     if (req.body.email) employee.email = String(req.body.email).toLowerCase().trim();
     if (['Active', 'Pending', 'Inactive'].includes(req.body.status)) employee.status = req.body.status;
+    if (STAFF_ROLES.includes(req.body.role)) employee.role = req.body.role;
+    if (req.body.managerId !== undefined || req.body.role !== undefined) {
+      employee.managerId =
+        employee.role === 'employee' ? await resolveManagerId(req.body.managerId) : null;
+    }
     Object.assign(employee, money(req.body, employee));
     if (req.body.password) {
       if (String(req.body.password).length < 6) {
         return res.status(400).json({ message: 'Password must be at least 6 characters' });
       }
       employee.password = await bcrypt.hash(String(req.body.password), 10);
+      employee.mustChangePassword = true;
     }
     await employee.save();
     res.json({ employee });
   } catch (error) {
-    if (error.code === 11000) return res.status(409).json({ message: 'Email or employee ID already exists' });
+    if (error.code === 11000) return res.status(409).json({ message: duplicateUserMessage(error) });
     next(error);
   }
 });
 
-router.delete('/:id', async (req, res, next) => {
+router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
-    const employee = await User.findOne({ _id: req.params.id, role: 'employee' });
+    const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
     if (LOCKED.has(employee.email)) {
       return res.status(400).json({ message: 'The default test employee cannot be deleted' });
     }
+    await User.updateMany({ managerId: employee._id }, { $set: { managerId: null } });
     await employee.deleteOne();
     res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Self-service profile update: personal, contact and bank details.
+router.patch('/me', async (req, res, next) => {
+  try {
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: 'Account not found' });
+    if (req.body.email !== undefined) {
+      const email = String(req.body.email).toLowerCase().trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ message: 'Enter a valid email address' });
+      }
+      const clash = await User.findOne({ email, _id: { $ne: user._id } }).select('_id');
+      if (clash) return res.status(409).json({ message: 'This email is already linked to another account' });
+      user.email = email;
+    }
+    for (const field of SELF_FIELDS) {
+      if (req.body[field] !== undefined) user[field] = String(req.body[field]).trim();
+    }
+    await user.save();
+    res.json({ user });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ message: 'Email already exists' });
+    next(error);
+  }
+});
+
+// Self-service profile photo. The uploaded path is stored on the user document.
+router.post('/me/photo', upload.single('photo'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ message: 'Attach a profile photo' });
+    if (!req.file.mimetype.startsWith('image/')) {
+      return res.status(400).json({ message: 'Profile photo must be an image' });
+    }
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: 'Account not found' });
+    const previous = user.profilePhoto;
+    user.profilePhoto = `/uploads/${req.file.filename}`;
+    await user.save();
+    await removeUploadedPhoto(previous);
+    res.json({ user });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete('/me/photo', async (req, res, next) => {
+  try {
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: 'Account not found' });
+    const previous = user.profilePhoto;
+    user.profilePhoto = '';
+    await user.save();
+    await removeUploadedPhoto(previous);
+    res.json({ user });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Back-office employee detail page (admin: anyone, manager: their team, employee: self).
+router.get('/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid employee id' });
+    }
+    const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
+    if (!employee) return res.status(404).json({ message: 'Employee not found' });
+    const isSelf = String(employee._id) === String(req.user.id);
+    if (req.user.role === 'employee' && !isSelf) {
+      return res.status(403).json({ message: 'You can view only your own profile' });
+    }
+    if (req.user.role === 'manager' && !isSelf && !managesEmployee(req.user, employee)) {
+      return res.status(403).json({ message: 'This employee is not in your team' });
+    }
+
+    const month = normalizeMonth();
+    const today = startOfDay();
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    const [manager, tasks, leaves, advances, expenses, todayLog, recentAttendance, monthDoc] = await Promise.all([
+      employee.managerId
+        ? User.findById(employee.managerId).select('name employeeId employeeCode email designation role')
+        : null,
+      Task.find({ employeeId: employee._id }),
+      Leave.find({ employeeId: employee._id }),
+      AdvancePayment.find({ employeeId: employee._id }),
+      Expense.find({ employeeId: employee._id }),
+      Attendance.findOne({ employeeId: employee._id, date: { $gte: today, $lt: tomorrow } }),
+      Attendance.find({ employeeId: employee._id }).sort({ date: -1 }).limit(10),
+      Payroll.findOne({ employeeId: employee._id, month }),
+    ]);
+    const payroll = await computePayroll(employee, month);
+    const approvedAdvances = advances.filter((advance) => advance.status === 'Approved');
+
+    res.json({
+      employee,
+      manager: manager || null,
+      summary: {
+        tasks: {
+          total: tasks.length,
+          pending: tasks.filter((task) => task.status === 'Pending').length,
+          inProgress: tasks.filter((task) => task.status === 'In-progress').length,
+          completed: tasks.filter((task) => task.status === 'Completed').length,
+        },
+        leaves: summarizeLeaves(leaves),
+        advances: {
+          approvedCount: approvedAdvances.length,
+          approvedTotal: Math.round(approvedAdvances.reduce((sum, advance) => sum + (Number(advance.amount) || 0), 0)),
+          pendingCount: advances.filter((advance) => advance.status === 'Pending').length,
+          monthlyInstallment: Math.round(
+            approvedAdvances.reduce((sum, advance) => sum + (Number(advance.installmentAmount) || 0), 0),
+          ),
+        },
+        expenses: {
+          count: expenses.length,
+          pending: expenses.filter((expense) => expense.status === 'Pending').length,
+          approvedTotal: Math.round(
+            expenses
+              .filter((expense) => expense.status === 'Approved')
+              .reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0),
+          ),
+        },
+        today: todayLog
+          ? { status: todayLog.status, punchInTime: todayLog.punchInTime, punchOutTime: todayLog.punchOutTime }
+          : null,
+        recentAttendance,
+        payroll: {
+          month,
+          monthLabel: payroll.monthLabel,
+          netPay: payroll.netPay,
+          grossPay: payroll.grossPay,
+          totalDeductions: payroll.totalDeductions,
+          status: monthDoc?.status || 'Pending',
+          dateKey: toDateKey(today),
+        },
+      },
+    });
   } catch (error) {
     next(error);
   }

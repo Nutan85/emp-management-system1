@@ -2,9 +2,10 @@ import { Router } from 'express';
 import Leave from '../models/Leave.js';
 import Attendance from '../models/Attendance.js';
 import User from '../models/User.js';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { eachDay, parseDateInput } from '../utils/time.js';
 import { leaveDays, summarizeLeaves } from '../utils/leaveBalance.js';
+import { assertTeamEmployee, assertTeamRecord, recordFilter } from '../utils/team.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -13,8 +14,15 @@ const TYPES = ['Casual Leave', 'Sick Leave', 'Comp Off', 'Earned Leave'];
 
 router.get('/', async (req, res, next) => {
   try {
-    const filter = req.user.role === 'admin' ? {} : { employeeId: req.user.id };
-    const leaves = await Leave.find(filter).populate('employeeId', 'name employeeId designation department').sort({ createdAt: -1 });
+    const filter = await recordFilter(req.user, { managerField: 'managerId' });
+    if (req.query.employeeId && req.user.role !== 'employee') {
+      await assertTeamEmployee(req.user, req.query.employeeId);
+      filter.employeeId = req.query.employeeId;
+    }
+    const leaves = await Leave.find(filter)
+      .populate('employeeId', 'name employeeId designation department managerId')
+      .populate('managerId', 'name employeeId role')
+      .sort({ createdAt: -1 });
     const balances = req.user.role === 'employee' ? summarizeLeaves(leaves) : [];
     res.json({ leaves, balances });
   } catch (error) {
@@ -41,8 +49,10 @@ router.post('/', async (req, res, next) => {
         message: `${leaveType} has ${balance.remaining} day${balance.remaining === 1 ? '' : 's'} left. This request is ${days} day${days === 1 ? '' : 's'}.`,
       });
     }
+    const employee = await User.findById(req.user.id).select('managerId');
     const leave = await Leave.create({
       employeeId: req.user.id,
+      managerId: employee?.managerId || null,
       leaveType,
       startDate,
       endDate,
@@ -55,7 +65,7 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-router.patch('/:id/status', requireAdmin, async (req, res, next) => {
+router.patch('/:id/status', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const status = req.body.status;
     if (!['Approved', 'Rejected', 'Pending'].includes(status)) {
@@ -67,6 +77,7 @@ router.patch('/:id/status', requireAdmin, async (req, res, next) => {
     }
     const leave = await Leave.findById(req.params.id);
     if (!leave) return res.status(404).json({ message: 'Leave request not found' });
+    await assertTeamRecord(req.user, leave);
     const admin = await User.findById(req.user.id);
     leave.status = status;
     leave.remark = remark;
@@ -74,17 +85,20 @@ router.patch('/:id/status', requireAdmin, async (req, res, next) => {
     leave.decidedAt = new Date();
     await leave.save();
     if (status === 'Approved') {
+      const employee = await User.findById(leave.employeeId).select('managerId');
+      const managerId = leave.managerId || employee?.managerId || null;
       for (const day of eachDay(leave.startDate, leave.endDate)) {
         const existing = await Attendance.findOne({ employeeId: leave.employeeId, date: day });
         if (existing?.punchInTime) continue;
         await Attendance.findOneAndUpdate(
           { employeeId: leave.employeeId, date: day },
-          { $set: { status: 'On Leave', totalHours: '00h 00m', breakHours: '00h 00m' } },
-          { upsert: true }
+          { $set: { status: 'On Leave', managerId, totalHours: '00h 00m', breakHours: '00h 00m' } },
+          { upsert: true, setDefaultsOnInsert: true }
         );
       }
     }
-    const populated = await leave.populate('employeeId', 'name employeeId designation department');
+    await leave.populate('employeeId', 'name employeeId designation department managerId');
+    const populated = await leave.populate('managerId', 'name employeeId role');
     res.json({ leave: populated });
   } catch (error) {
     next(error);

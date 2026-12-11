@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Banknote, CalendarCheck, Clock, FileText, Wallet } from 'lucide-react';
+import { Banknote, CalendarCheck, Clock, Download, FileText, Wallet } from 'lucide-react';
 import { api } from '../../api';
-import { Alert, Badge, PageHeader, Spinner, StatCard } from '../../components/ui';
+import SalarySlipModal from '../../components/SalarySlipModal';
+import { Alert, Badge, PageHeader, Spinner, StatCard, btnPrimary } from '../../components/ui';
 import { currentMonthInput, inr, prettyMonth } from '../../lib/format';
 
 export default function EmployeePayment() {
@@ -9,6 +10,8 @@ export default function EmployeePayment() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [slipBusy, setSlipBusy] = useState('');
+  const [preview, setPreview] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -31,6 +34,23 @@ export default function EmployeePayment() {
     };
   }, [month]);
 
+  async function generateSlip(targetMonth) {
+    setSlipBusy(targetMonth);
+    setError('');
+    try {
+      const payload =
+        targetMonth === month && data?.slip
+          ? data
+          : await api(`/payroll/me?month=${targetMonth}`);
+      if (!payload?.slip) throw new Error('Salary slip data is not available for this month');
+      setPreview({ slip: payload.slip, employee: payload.employee });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSlipBusy('');
+    }
+  }
+
   const snapshot = data?.snapshot;
   const payslips = data?.payslips || [];
 
@@ -41,16 +61,26 @@ export default function EmployeePayment() {
         title="Payment"
         subtitle="Attendance-linked salary breakdown, monthly payslips, and receipts uploaded by the admin."
         actions={
-          <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm">
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Month</span>
-            <input
-              className="bg-transparent text-sm font-medium text-slate-800 outline-none"
-              type="month"
-              value={month}
-              max={currentMonthInput()}
-              onChange={(event) => setMonth(event.target.value)}
-            />
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Month</span>
+              <input
+                className="bg-transparent text-sm font-medium text-slate-800 outline-none"
+                type="month"
+                value={month}
+                max={currentMonthInput()}
+                onChange={(event) => setMonth(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className={btnPrimary}
+              onClick={() => generateSlip(month)}
+              disabled={slipBusy === month || loading}
+            >
+              <Download size={16} /> {slipBusy === month ? 'Preparing…' : 'Generate Salary Slip (PDF)'}
+            </button>
+          </div>
         }
       />
       <Alert>{error}</Alert>
@@ -59,13 +89,15 @@ export default function EmployeePayment() {
         <Spinner />
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Working days" value={snapshot.totalWorkingDays} hint="Mon–Fri in the month" icon={CalendarCheck} />
             <StatCard label="Present days" value={snapshot.presentDays} hint="Includes late punch-ins" icon={CalendarCheck} accent="text-emerald-700 bg-emerald-50" />
             <StatCard label="Absent days" value={snapshot.absentDays} hint="Unpaid absence" icon={Clock} accent="text-rose-700 bg-rose-50" />
             <StatCard label="Half days" value={snapshot.halfDays} hint="Half-day attendance" icon={Clock} accent="text-amber-700 bg-amber-50" />
             <StatCard label="Paid leaves" value={snapshot.paidLeaves} hint="Approved leave days" icon={CalendarCheck} accent="text-sky-700 bg-sky-50" />
-            <StatCard label="Overtime" value={`${snapshot.overtimeHours} h`} hint={inr(snapshot.overtimePay)} icon={Clock} accent="text-indigo-700 bg-indigo-50" />
+            <StatCard label="Late marks" value={snapshot.lateCount ?? 0} hint={`${snapshot.latePenaltyAbsentDays ?? 0} absent day penalty`} icon={Clock} accent="text-orange-700 bg-orange-50" />
+            <StatCard label="Late penalty" value={`${snapshot.latePenaltyAbsentDays ?? 0} d`} hint="Every 2 late marks = 0.5 day" icon={Clock} accent="text-rose-700 bg-rose-50" />
+            <StatCard label="Qualified overtime" value={`${snapshot.overtimeHours} h`} hint={inr(snapshot.overtimePay)} icon={Clock} accent="text-indigo-700 bg-indigo-50" />
           </div>
 
           <div className="mt-4 grid gap-4 lg:grid-cols-3">
@@ -128,7 +160,7 @@ export default function EmployeePayment() {
               <table className="min-w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
-                    {['Month', 'Basic pay', 'Allowances', 'Deductions', 'Net pay', 'Payment status', 'Receipt'].map((heading) => (
+                    {['Month', 'Basic pay', 'Allowances', 'Deductions', 'Net pay', 'Payment status', 'Receipt', 'Payslip PDF'].map((heading) => (
                       <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
                     ))}
                   </tr>
@@ -156,6 +188,16 @@ export default function EmployeePayment() {
                           <span className="text-xs text-slate-400">Not uploaded</span>
                         )}
                       </td>
+                      <td className="px-4 py-3">
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-teal-700"
+                          onClick={() => generateSlip(payslip.month)}
+                          disabled={slipBusy === payslip.month}
+                        >
+                          <Download size={14} /> {slipBusy === payslip.month ? 'Preparing…' : 'Generate'}
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -177,6 +219,8 @@ export default function EmployeePayment() {
       )}
 
       {!snapshot && !loading && !error && <p className="text-sm text-slate-400">No salary data for this month.</p>}
+
+      {preview && <SalarySlipModal preview={preview} onClose={() => setPreview(null)} />}
     </div>
   );
 }

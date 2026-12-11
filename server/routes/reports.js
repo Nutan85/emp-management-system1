@@ -4,16 +4,18 @@ import Attendance from '../models/Attendance.js';
 import Leave from '../models/Leave.js';
 import Expense from '../models/Expense.js';
 import Master from '../models/Master.js';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
+import { employeeScope } from '../utils/team.js';
 import { startOfDay } from '../utils/time.js';
 
 const router = Router();
-router.use(requireAuth, requireAdmin);
+router.use(requireAuth, requireManagerOrAdmin);
 
-router.get('/filters', async (_req, res, next) => {
+router.get('/filters', async (req, res, next) => {
   try {
-    const [employees, masters] = await Promise.all([
-      User.find({ role: 'employee' }).sort({ name: 1 }).select('name employeeId'),
+    const [employees, managers, masters] = await Promise.all([
+      User.find(employeeScope(req.user, req.query.managerId)).sort({ name: 1 }).select('name employeeId'),
+      req.user.role === 'admin' ? User.find({ role: 'manager' }).sort({ name: 1 }).select('name employeeId') : [],
       Master.find({ isActive: true }),
     ]);
     const names = (type) => masters.filter((item) => item.type === type).map((item) => item.name);
@@ -21,6 +23,7 @@ router.get('/filters', async (_req, res, next) => {
       masters.filter((item) => item.type === 'biometric-device').map((item) => item.code || item.name);
     res.json({
       employees,
+      managers,
       branches: names('branch'),
       departments: names('department'),
       devices: [...new Set(codes('biometric-device').filter(Boolean))],
@@ -34,7 +37,7 @@ router.get('/filters', async (_req, res, next) => {
 router.get('/', async (req, res, next) => {
   try {
     const reportType = String(req.query.reportType || 'employeewise-deduction');
-    const filter = { role: 'employee' };
+    const filter = employeeScope(req.user, req.query.managerId);
     if (req.query.employeeId) filter._id = req.query.employeeId;
     if (req.query.branch) filter.branch = req.query.branch;
     if (req.query.department) filter.department = req.query.department;

@@ -16,10 +16,15 @@ function ageDays(value) {
 
 export default function EmployeeExpenses() {
   const [expenses, setExpenses] = useState(null);
+  const [projects, setProjects] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [file, setFile] = useState(null);
+  const [customProject, setCustomProject] = useState(false);
   const [form, setForm] = useState({
+    projectName: '',
+    projectCode: '',
+    projectDetails: '',
     category: 'Travel',
     amount: '',
     description: '',
@@ -32,8 +37,29 @@ export default function EmployeeExpenses() {
   }
 
   useEffect(() => {
-    load().catch((err) => setError(err.message));
+    Promise.all([api('/expenses'), api('/expenses/projects')])
+      .then(([expenseData, projectData]) => {
+        setExpenses(expenseData.expenses);
+        setProjects(projectData.projects || []);
+      })
+      .catch((err) => setError(err.message));
   }, []);
+
+  function chooseProject(value) {
+    if (value === '__custom__') {
+      setCustomProject(true);
+      setForm((current) => ({ ...current, projectName: '', projectCode: '', projectDetails: '' }));
+      return;
+    }
+    setCustomProject(false);
+    const project = projects.find((item) => item.name === value);
+    setForm((current) => ({
+      ...current,
+      projectName: value,
+      projectCode: project?.code || '',
+      projectDetails: project?.details || current.projectDetails,
+    }));
+  }
 
   const age = ageDays(form.expenseDate);
   const needsApproval = age > 2;
@@ -45,6 +71,10 @@ export default function EmployeeExpenses() {
     setMessage('');
     if (future) {
       setError('Bill date cannot be in the future.');
+      return;
+    }
+    if (!form.projectName.trim()) {
+      setError('Choose or enter the project this expense belongs to.');
       return;
     }
     if (!file) {
@@ -65,6 +95,9 @@ export default function EmployeeExpenses() {
       return;
     }
     const body = new FormData();
+    body.append('projectName', form.projectName.trim());
+    body.append('projectCode', form.projectCode.trim());
+    body.append('projectDetails', form.projectDetails.trim());
     body.append('category', form.category);
     body.append('amount', form.amount);
     body.append('description', form.description);
@@ -74,7 +107,17 @@ export default function EmployeeExpenses() {
     try {
       await api('/expenses', { method: 'POST', formData: body });
       setMessage('Expense claim submitted.');
-      setForm({ category: 'Travel', amount: '', description: '', expenseDate: todayInput(), approvalCode: '' });
+      setForm({
+        projectName: '',
+        projectCode: '',
+        projectDetails: '',
+        category: 'Travel',
+        amount: '',
+        description: '',
+        expenseDate: todayInput(),
+        approvalCode: '',
+      });
+      setCustomProject(false);
       setFile(null);
       load();
     } catch (err) {
@@ -106,6 +149,41 @@ export default function EmployeeExpenses() {
               max={todayInput()}
               value={form.expenseDate}
               onChange={(event) => setForm({ ...form, expenseDate: event.target.value })}
+            />
+          </Field>
+          <Field label="Project">
+            <select
+              className={inputClass}
+              required={!customProject}
+              value={customProject ? '__custom__' : form.projectName}
+              onChange={(event) => chooseProject(event.target.value)}
+            >
+              <option value="">Select project</option>
+              {projects.map((project) => (
+                <option key={project.code || project.name} value={project.name}>
+                  {project.name}{project.code ? ` · ${project.code}` : ''}
+                </option>
+              ))}
+              <option value="__custom__">Other / type a project name</option>
+            </select>
+          </Field>
+          {customProject && (
+            <Field label="Project name">
+              <input
+                className={inputClass}
+                required
+                value={form.projectName}
+                onChange={(event) => setForm({ ...form, projectName: event.target.value })}
+                placeholder="Type the project or site name"
+              />
+            </Field>
+          )}
+          <Field label="Project details (optional)">
+            <input
+              className={inputClass}
+              value={form.projectDetails}
+              onChange={(event) => setForm({ ...form, projectDetails: event.target.value })}
+              placeholder="Site, work order or cost centre notes"
             />
           </Field>
           <Field label="Category">
@@ -152,6 +230,11 @@ export default function EmployeeExpenses() {
                   <h2 className="font-semibold">{expense.category} · {inr(expense.amount)}</h2>
                   <Badge value={expense.status} />
                 </div>
+                <p className="mt-1 text-xs font-semibold text-teal-700">
+                  {expense.projectName || 'Project not recorded'}
+                  {expense.projectCode ? ` · ${expense.projectCode}` : ''}
+                </p>
+                {expense.projectDetails && <p className="text-xs text-slate-500">{expense.projectDetails}</p>}
                 <p className="mt-2 text-sm text-slate-600">{expense.description}</p>
                 <p className="mt-2 text-xs text-slate-400">
                   Bill date {prettyDate(expense.expenseDate || expense.createdAt)}

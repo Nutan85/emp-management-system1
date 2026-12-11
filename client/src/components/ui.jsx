@@ -26,11 +26,13 @@ export function Badge({ value }) {
     Normal: 'bg-slate-100 text-slate-700 ring-slate-200',
     Low: 'bg-violet-50 text-violet-700 ring-violet-200',
     Completed: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-    'In-progress': 'bg-sky-50 text-sky-700 ring-sky-200',
+    'In-progress': 'bg-amber-50 text-amber-800 ring-amber-200',
     Paid: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
     Processing: 'bg-sky-50 text-sky-700 ring-sky-200',
     Uploaded: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
     'Not uploaded': 'bg-slate-100 text-slate-600 ring-slate-200',
+    Submitted: 'bg-amber-50 text-amber-800 ring-amber-200',
+    Reviewed: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   }[value] || 'bg-slate-100 text-slate-700 ring-slate-200';
   return (
     <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${tone}`}>
@@ -82,9 +84,17 @@ export function Modal({ title, onClose, children, wide }) {
   );
 }
 
-export function StatCard({ label, value, hint, icon: Icon, accent = 'text-teal-700 bg-teal-50' }) {
+export function StatCard({ label, value, hint, icon: Icon, accent = 'text-teal-700 bg-teal-50', onClick, active = false }) {
+  const Tag = onClick ? 'button' : 'div';
   return (
-    <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+    <Tag
+      type={onClick ? 'button' : undefined}
+      onClick={onClick}
+      aria-pressed={onClick ? active : undefined}
+      className={`rounded-2xl border bg-white p-5 text-left shadow-sm ${
+        active ? 'border-teal-500 ring-2 ring-teal-500/15' : 'border-slate-200/80'
+      } ${onClick ? 'transition hover:border-teal-300 hover:shadow-md' : ''}`}
+    >
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-slate-500">{label}</p>
@@ -97,11 +107,11 @@ export function StatCard({ label, value, hint, icon: Icon, accent = 'text-teal-7
           </div>
         )}
       </div>
-    </div>
+    </Tag>
   );
 }
 
-export function Avatar({ name, size = 'h-11 w-11' }) {
+export function Avatar({ name, src, size = 'h-11 w-11' }) {
   const color = ['bg-teal-700', 'bg-indigo-700', 'bg-amber-700', 'bg-rose-700', 'bg-sky-700', 'bg-violet-700'][
     [...(name || 'K')].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 6
   ];
@@ -112,6 +122,15 @@ export function Avatar({ name, size = 'h-11 w-11' }) {
     .map((part) => part[0])
     .join('')
     .toUpperCase();
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={name ? `${name}'s profile photo` : 'Profile photo'}
+        className={`${size} shrink-0 rounded-full object-cover ring-1 ring-slate-200`}
+      />
+    );
+  }
   return (
     <div className={`${size} ${color} grid shrink-0 place-items-center rounded-full text-sm font-semibold text-white`}>
       {letters}

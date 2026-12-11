@@ -21,6 +21,7 @@ export default function AdminAdvances() {
   const [decision, setDecision] = useState(null);
   const [remark, setRemark] = useState('');
   const [busy, setBusy] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('All');
 
   async function load() {
     setData(await api('/advances'));
@@ -59,6 +60,13 @@ export default function AdminAdvances() {
 
   const summary = data.summary || {};
   const advances = data.advances || [];
+  const counts = {
+    All: advances.length,
+    Pending: advances.filter((advance) => advance.status === 'Pending').length,
+    Approved: advances.filter((advance) => advance.status === 'Approved').length,
+    Rejected: advances.filter((advance) => advance.status === 'Rejected').length,
+  };
+  const visibleAdvances = statusFilter === 'All' ? advances : advances.filter((advance) => advance.status === statusFilter);
 
   return (
     <div>
@@ -76,18 +84,38 @@ export default function AdminAdvances() {
         <StatCard label="Monthly deduction" value={inr(summary.monthlyInstallment)} hint="Across approved advances" icon={Banknote} accent="text-rose-700 bg-rose-50" />
       </div>
 
+      <div className="mt-4 flex flex-wrap gap-2">
+        {['All', 'Pending', 'Approved', 'Rejected'].map((value) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setStatusFilter(value)}
+            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+              statusFilter === value
+                ? 'border-teal-700 bg-teal-700 text-white shadow-sm'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-teal-300 hover:text-teal-700'
+            }`}
+          >
+            {value}
+            <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${statusFilter === value ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+              {counts[value]}
+            </span>
+          </button>
+        ))}
+      </div>
+
       <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                {['Employee', 'Requested', 'Amount', 'Installments', 'Required date', 'Reason', 'Status', 'Remark', 'Decision'].map((heading) => (
+                {['Employee', 'Requested', 'Amount', 'Installments', 'Required date', 'Reason', 'Status', 'Approved / Reviewed by', 'Remark', 'Decision'].map((heading) => (
                   <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {advances.map((advance) => (
+              {visibleAdvances.map((advance) => (
                 <tr key={advance._id} className="border-t border-slate-100 align-top">
                   <td className="px-4 py-3">
                     <p className="font-medium">{advance.employeeId?.name}</p>
@@ -99,6 +127,16 @@ export default function AdminAdvances() {
                   <td className="px-4 py-3 whitespace-nowrap">{prettyDate(advance.requiredDate)}</td>
                   <td className="px-4 py-3 max-w-xs text-slate-600">{advance.reason}</td>
                   <td className="px-4 py-3"><Badge value={advance.status} /></td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    {advance.status === 'Pending' ? (
+                      <span className="text-xs text-slate-400">Awaiting review</span>
+                    ) : (
+                      <>
+                        <span className="text-sm text-slate-700">{advance.reviewedByName || advance.remarkBy || 'Administration'}</span>
+                        <p className="text-xs text-slate-400">{advance.reviewedByRole || 'Admin'}</p>
+                      </>
+                    )}
+                  </td>
                   <td className="px-4 py-3 max-w-xs text-slate-600">
                     {advance.remark || '—'}
                     {advance.remarkBy ? <p className="mt-1 text-xs text-slate-400">— {advance.remarkBy}</p> : null}
@@ -114,7 +152,11 @@ export default function AdminAdvances() {
             </tbody>
           </table>
         </div>
-        {advances.length === 0 && <p className="px-5 py-8 text-sm text-slate-400">No advance requests yet.</p>}
+        {visibleAdvances.length === 0 && (
+          <p className="px-5 py-8 text-sm text-slate-400">
+            {advances.length ? `No ${statusFilter.toLowerCase()} advance requests.` : 'No advance requests yet.'}
+          </p>
+        )}
       </div>
 
       {decision && (

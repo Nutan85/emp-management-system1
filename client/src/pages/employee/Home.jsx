@@ -1,26 +1,86 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarCheck, ClipboardList, Receipt, ListTodo } from 'lucide-react';
+import { CalendarCheck, ClipboardList, FileText, ListTodo, Receipt, Wallet } from 'lucide-react';
 import { api } from '../../api';
 import { Badge, Spinner } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
-import { inr, prettyDate } from '../../lib/format';
+import { inr, prettyDate, todayInput } from '../../lib/format';
+
+const CLAIM_LABELS = { Expense: 'Expense', Advance: 'Advance / loan' };
 
 export default function EmployeeHome() {
   const { user } = useAuth();
   const [data, setData] = useState(null);
+  const [tasks, setTasks] = useState([]);
+  const [dailyWork, setDailyWork] = useState(null);
+  const [advances, setAdvances] = useState([]);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api('/dashboard/employee').then(setData).catch((err) => setError(err.message));
+    Promise.all([
+      api('/dashboard/employee'),
+      api('/tasks'),
+      api('/daily-work'),
+      api('/advances'),
+    ])
+      .then(([dashboard, taskData, dailyData, advanceData]) => {
+        setData(dashboard);
+        setTasks(taskData.tasks || []);
+        setDailyWork(dailyData);
+        setAdvances(advanceData.advances || []);
+      })
+      .catch((err) => setError(err.message));
   }, []);
+
+  const pendingTasks = useMemo(
+    () =>
+      tasks
+        .filter((task) => task.status !== 'Completed')
+        .sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate))
+        .slice(0, 3),
+    [tasks],
+  );
+
+  const todayWork = useMemo(() => {
+    const works = dailyWork?.dailyWorks || [];
+    return works.find((work) => String(work.date).slice(0, 10) === todayInput()) || null;
+  }, [dailyWork]);
+
+  const recentClaims = useMemo(() => {
+    const expenses = (data?.recentExpenses || []).map((expense) => ({
+      key: `expense-${expense._id}`,
+      kind: 'Expense',
+      title: expense.category,
+      detail: expense.projectName || expense.description,
+      amount: expense.amount,
+      status: expense.status,
+      date: expense.createdAt || expense.expenseDate,
+      to: '/employee/expenses',
+    }));
+    const advancesList = advances.slice(0, 3).map((advance) => ({
+      key: `advance-${advance._id}`,
+      kind: 'Advance',
+      title: 'Salary advance / loan',
+      detail: `${advance.installments} month repayment`,
+      amount: advance.amount,
+      status: advance.status,
+      date: advance.createdAt,
+      to: '/employee/advance-payment',
+    }));
+    return [...expenses, ...advancesList]
+      .sort((a, b) => new Date(b.date) - new Date(a.date))
+      .slice(0, 4);
+  }, [data, advances]);
 
   if (error) return <p className="text-sm text-rose-600">{error}</p>;
   if (!data) return <Spinner />;
 
+  const leaveRemaining = data.leaveBalances.reduce((total, item) => total + item.remaining, 0);
+
   const links = [
     ['/employee/attendance', 'Mark attendance', 'Camera-verified punch in and punch out', CalendarCheck],
     ['/employee/tasks', 'My tasks', `${data.tasks.pending} pending · ${data.tasks.inProgress} in progress`, ListTodo],
+    ['/employee/daily-work', 'Submit daily work', "Today's end-of-day report for your manager", FileText],
     ['/employee/leave', 'Apply for leave', 'Casual, sick, comp off, earned', ClipboardList],
     ['/employee/expenses', 'Upload a bill', 'Images or PDFs up to 5MB', Receipt],
   ];
@@ -32,67 +92,121 @@ export default function EmployeeHome() {
       <p className="mt-1 text-sm text-slate-500">{user?.designation} · {user?.department} · ID {user?.employeeId}</p>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-3">
-        <div className="rounded-3xl bg-[#0A0E1A] p-6 text-white lg:col-span-2">
-          <p className="text-sm text-teal-100">Today</p>
-          <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
+        <div className="rounded-2xl bg-[#0A0E1A] px-5 py-4 text-white shadow-sm lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <p className="text-3xl font-semibold">{data.today?.status || 'Not marked'}</p>
-              <p className="mt-2 text-sm text-slate-300">
-                {data.today?.punchInTime ? `In ${data.today.punchInTime}` : 'Punch in is still open'}
-                {data.today?.punchOutTime ? ` · Out ${data.today.punchOutTime}` : ''}
-              </p>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-teal-300">Today · {prettyDate(new Date())}</p>
+              <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <p className="text-2xl font-semibold">{data.today?.status || 'Not marked'}</p>
+                <p className="text-xs text-slate-300">
+                  {data.today?.punchInTime ? `In ${data.today.punchInTime}` : 'Punch in open'}
+                  {data.today?.punchOutTime ? ` · Out ${data.today.punchOutTime}` : ''}
+                  {data.today?.totalHours ? ` · ${data.today.totalHours}` : ''}
+                </p>
+              </div>
             </div>
-            <Link to="/employee/attendance" className="rounded-xl bg-teal-500 px-4 py-2.5 text-sm font-semibold text-[#04211c]">
+            <Link to="/employee/attendance" className="rounded-xl bg-teal-500 px-4 py-2 text-sm font-semibold text-[#04211c] hover:bg-teal-400">
               Open attendance
             </Link>
           </div>
         </div>
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-          <p className="text-sm text-slate-500">Net balance</p>
-          <p className="mt-2 text-3xl font-semibold">{inr(user?.balance)}</p>
-          <p className="mt-2 text-xs text-slate-400">Payable after loans and deductions</p>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Daily work</p>
+              <p className="mt-1 text-xs text-slate-500">Today's update to your manager</p>
+            </div>
+            <Badge value={todayWork ? (todayWork.status === 'reviewed' ? 'Reviewed' : 'Submitted') : 'Pending'} />
+          </div>
+          <p className="mt-3 text-sm text-slate-600">
+            {todayWork
+              ? todayWork.status === 'reviewed'
+                ? 'Reviewed by your reporting manager.'
+                : 'Submitted and awaiting review.'
+              : 'Not submitted yet for today.'}
+          </p>
+          <Link to="/employee/daily-work" className="mt-3 inline-flex text-sm font-semibold text-teal-700">
+            {todayWork ? 'Update daily work' : 'Submit daily work'} →
+          </Link>
         </div>
       </div>
 
-      <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="mt-4 grid auto-rows-fr gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {links.map(([to, title, subtitle, Icon]) => (
-          <Link key={to} to={to} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5">
-            <Icon className="text-teal-700" size={18} />
-            <p className="mt-4 font-semibold">{title}</p>
+          <Link
+            key={to}
+            to={to}
+            className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5"
+          >
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-teal-50 text-teal-700">
+              <Icon size={18} />
+            </span>
+            <p className="mt-3 font-semibold">{title}</p>
             <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
           </Link>
         ))}
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-semibold">Leave balance</h2>
-          <div className="mt-4 space-y-3">
-            {data.leaveBalances.map((item) => (
-              <div key={item.type}>
-                <div className="flex justify-between text-sm">
-                  <span>{item.type}</span>
-                  <span className="text-slate-500">{item.remaining} left of {item.entitled}</span>
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Pending tasks due soon</h2>
+            <Link to="/employee/tasks" className="text-xs font-semibold text-teal-700">View all</Link>
+          </div>
+          <div className="mt-3 space-y-2.5">
+            {pendingTasks.length === 0 && <p className="text-sm text-slate-400">Nothing pending — you're clear.</p>}
+            {pendingTasks.map((task) => (
+              <div key={task._id} className="rounded-xl bg-slate-50 px-3 py-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-sm font-medium text-slate-900">{task.title}</p>
+                  <Badge value={task.priority} />
                 </div>
-                <div className="mt-1 h-2 rounded-full bg-slate-100">
-                  <div className="h-2 rounded-full bg-teal-600" style={{ width: `${Math.min(100, (item.used / item.entitled) * 100)}%` }} />
-                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Due {prettyDate(task.dueDate)}
+                  {task.targetDate ? ` · target ${prettyDate(task.targetDate)}` : ''}
+                </p>
               </div>
             ))}
           </div>
         </section>
+
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-semibold">Urgent tasks</h2>
-          <div className="mt-3 space-y-3">
-            {data.tasks.urgent.length === 0 && <p className="text-sm text-slate-400">No urgent work open.</p>}
-            {data.tasks.urgent.map((task) => (
-              <div key={task._id} className="rounded-xl bg-slate-50 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-medium">{task.title}</p>
-                  <Badge value={task.status} />
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Leave balance</h2>
+            <span className="text-xs font-semibold text-teal-700">{leaveRemaining} days left</span>
+          </div>
+          <div className="mt-3 space-y-2.5">
+            {data.leaveBalances.slice(0, 4).map((item) => (
+              <div key={item.type}>
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-600">{item.type}</span>
+                  <span className="font-semibold text-slate-700">{item.remaining} <span className="font-normal text-slate-400">/ {item.entitled}</span></span>
                 </div>
-                <p className="mt-1 text-xs text-slate-400">Due {prettyDate(task.dueDate)}</p>
+                <div className="mt-1 h-1.5 rounded-full bg-slate-100">
+                  <div className="h-1.5 rounded-full bg-teal-600" style={{ width: `${Math.min(100, (item.used / (item.entitled || 1)) * 100)}%` }} />
+                </div>
               </div>
+            ))}
+          </div>
+          <Link to="/employee/leave" className="mt-3 inline-flex text-xs font-semibold text-teal-700">Apply for leave →</Link>
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Recent expenses & advances</h2>
+            <Wallet size={16} className="text-slate-400" />
+          </div>
+          <div className="mt-3 space-y-2.5">
+            {recentClaims.length === 0 && <p className="text-sm text-slate-400">No recent claims.</p>}
+            {recentClaims.map((claim) => (
+              <Link key={claim.key} to={claim.to} className="block rounded-xl bg-slate-50 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-slate-900">{CLAIM_LABELS[claim.kind]} · {inr(claim.amount)}</p>
+                  <Badge value={claim.status} />
+                </div>
+                <p className="mt-0.5 truncate text-xs text-slate-500">{claim.detail || claim.title}</p>
+              </Link>
             ))}
           </div>
         </section>

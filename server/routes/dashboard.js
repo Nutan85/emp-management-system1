@@ -96,6 +96,78 @@ router.get('/admin', requireAuth, requireAdmin, async (_req, res, next) => {
   }
 });
 
+router.get('/manager', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user.role !== 'manager') return res.status(403).json({ message: 'Manager access required' });
+    const team = await User.find({ role: 'employee', managerId: req.user.id, status: 'Active' }).sort({ name: 1 });
+    const ids = team.map((person) => person._id);
+    const today = startOfDay();
+    const tomorrow = shiftDay(1);
+    const todayLogs = await Attendance.find({ employeeId: { $in: ids }, date: { $gte: today, $lt: tomorrow } });
+    const byEmployee = new Map(todayLogs.map((log) => [String(log.employeeId), log]));
+    const rows = team.map((person) => {
+      const attendance = byEmployee.get(String(person._id)) || null;
+      return { employee: person, attendance, status: attendance?.status || 'Absent' };
+    });
+    const count = (status) => rows.filter((row) => row.status === status).length;
+
+    const trend = [];
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const day = shiftDay(-offset);
+      const next = new Date(day);
+      next.setDate(next.getDate() + 1);
+      const logs = await Attendance.find({ employeeId: { $in: ids }, date: { $gte: day, $lt: next } });
+      trend.push({
+        date: day.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
+        present: logs.filter((log) => ['Present', 'Late Commers', 'Half Day'].includes(log.status)).length,
+        absent: logs.filter((log) => log.status === 'Absent').length,
+        leave: logs.filter((log) => log.status === 'On Leave').length,
+      });
+    }
+
+    const [pendingLeaves, pendingExpenses, tasks, pendingLeaveCount, pendingExpenseCount] = await Promise.all([
+      Leave.find({ employeeId: { $in: ids }, status: 'Pending' })
+        .populate('employeeId', 'name employeeId')
+        .sort({ createdAt: -1 })
+        .limit(5),
+      Expense.find({ employeeId: { $in: ids }, status: 'Pending' })
+        .populate('employeeId', 'name employeeId')
+        .sort({ createdAt: -1 })
+        .limit(5),
+      Task.find({ employeeId: { $in: ids } }).populate('employeeId', 'name').sort({ dueDate: 1 }),
+      Leave.countDocuments({ employeeId: { $in: ids }, status: 'Pending' }),
+      Expense.countDocuments({ employeeId: { $in: ids }, status: 'Pending' }),
+    ]);
+    const taskSummary = {
+      total: tasks.length,
+      pending: tasks.filter((task) => task.status === 'Pending').length,
+      inProgress: tasks.filter((task) => task.status === 'In-progress').length,
+      completed: tasks.filter((task) => task.status === 'Completed').length,
+    };
+
+    res.json({
+      team,
+      rows,
+      stats: {
+        total: rows.length,
+        present: count('Present'),
+        absent: count('Absent'),
+        halfDay: count('Half Day'),
+        late: count('Late Commers'),
+        onLeave: count('On Leave'),
+      },
+      attendanceTrend: trend,
+      taskSummary,
+      recentTasks: tasks.slice(0, 5),
+      pendingLeaves,
+      pendingExpenses,
+      approvals: { leaves: pendingLeaveCount, expenses: pendingExpenseCount },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/employee', requireAuth, async (req, res, next) => {
   try {
     if (req.user.role !== 'employee') return res.status(403).json({ message: 'Employee access required' });

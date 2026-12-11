@@ -11,6 +11,9 @@ const advancePaymentSchema = new mongoose.Schema(
     status: { type: String, enum: ['Pending', 'Approved', 'Rejected'], default: 'Pending' },
     remark: { type: String, default: '', trim: true },
     remarkBy: { type: String, default: '', trim: true },
+    reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    reviewedByName: { type: String, default: '', trim: true },
+    reviewedByRole: { type: String, default: '', trim: true },
     decidedAt: { type: Date },
   },
   { timestamps: true }

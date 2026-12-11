@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">KP Industries EMS</string>
+    <string name="title_activity_main">KP Industries EMS</string>
+    <string name="package_name">com.kpindustries.ems</string>
+    <string name="custom_url_scheme">com.kpindustries.ems</string>
+</resources>

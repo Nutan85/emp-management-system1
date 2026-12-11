@@ -18,3 +18,10 @@ export function requireAdmin(req, res, next) {
   }
   next();
 }
+
+export function requireManagerOrAdmin(req, res, next) {
+  if (req.user?.role !== 'admin' && req.user?.role !== 'manager') {
+    return res.status(403).json({ message: 'Manager or admin access required' });
+  }
+  next();
+}

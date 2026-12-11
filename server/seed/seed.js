@@ -8,6 +8,7 @@ import Master from "../models/Master.js";
 import AdvancePayment from "../models/AdvancePayment.js";
 import Payroll from "../models/Payroll.js";
 import { computePayroll } from "../utils/payroll.js";
+import { DEFAULT_PROJECTS } from "../utils/projects.js";
 import { startOfDay } from "../utils/time.js";
 
 export const DEFAULT_ACCOUNTS = [
@@ -49,7 +50,45 @@ export const DEFAULT_ACCOUNTS = [
     biometricDevice: "BIO-MUM-01",
     status: "Active",
   },
+  {
+    employeeId: "10009",
+    name: "Rajesh Kulkarni",
+    email: "manager.a@kpindustries.com",
+    password: "Manager@123",
+    role: "manager",
+    designation: "SERVICE MANAGER",
+    phone: "9876501009",
+    branch: "Mumbai HQ",
+    department: "Field Service",
+    biometricDevice: "BIO-MUM-01",
+    status: "Active",
+  },
+  {
+    employeeId: "10010",
+    name: "Meera Nair",
+    email: "manager.b@kpindustries.com",
+    password: "Manager@123",
+    role: "manager",
+    designation: "ENGINEERING MANAGER",
+    phone: "9876501010",
+    branch: "Pune Plant",
+    department: "Engineering",
+    biometricDevice: "BIO-PUN-01",
+    status: "Active",
+  },
 ];
+
+// Seeded employees are split across the two managers by employee ID.
+const REPORTING_MANAGER = {
+  10001: "manager.a@kpindustries.com",
+  10002: "manager.a@kpindustries.com",
+  10003: "manager.a@kpindustries.com",
+  10007: "manager.a@kpindustries.com",
+  10004: "manager.b@kpindustries.com",
+  10005: "manager.b@kpindustries.com",
+  10006: "manager.b@kpindustries.com",
+  10008: "manager.b@kpindustries.com",
+};
 
 const STAFF = [
   {
@@ -195,16 +234,16 @@ const MASTERS = [
     "rules",
     "Grace Period",
     "GRACE-10",
-    "10 minutes after 09:00 AM is still on time",
+    "Punch-ins after 10:00 AM are late; 09:30–10:00 AM is the grace window.",
   ],
   [
     "rules",
     "Half Day Threshold",
     "HALF-4",
-    "Less than 5 worked hours is a half day",
+    "Less than 5 worked hours is a half day.",
   ],
-  ["rules", "Full Day", "FULL-8", "Standard day is 09:00 AM to 06:00 PM"],
-  ["timings", "General Shift", "GEN", "09:00 AM – 06:00 PM"],
+  ["rules", "Full Day", "FULL-8", "Standard shift is 09:30 AM to 06:30 PM."],
+  ["timings", "General Shift", "GEN", "09:30 AM – 06:30 PM"],
   ["timings", "Shift A", "SH-A", "08:00 AM – 05:00 PM"],
   ["public-holiday", "Republic Day", "26-JAN", "26 January"],
   ["public-holiday", "Independence Day", "15-AUG", "15 August"],
@@ -283,6 +322,45 @@ const MASTERS = [
   ["settings", "HR Desk", "HR-MAIL", "hr@kpindustries.com"],
 ];
 
+const DEFAULT_RULES = [
+  {
+    code: "GRACE-10",
+    name: "Grace Period",
+    category: "Attendance",
+    description: "Punch-ins after 10:00 AM are late; 09:30–10:00 AM is the grace window.",
+  },
+  {
+    code: "HALF-4",
+    name: "Half Day Threshold",
+    category: "Attendance",
+    description: "Less than 5 worked hours is a half day.",
+  },
+  {
+    code: "FULL-8",
+    name: "Full Day",
+    category: "Attendance",
+    description: "Standard shift is 09:30 AM to 06:30 PM.",
+  },
+  {
+    code: "PUNCH-1",
+    name: "Single Punch",
+    category: "Attendance",
+    description: "Only one punch-in and one punch-out are allowed per employee per day.",
+  },
+  {
+    code: "LATE-PEN",
+    name: "Late Mark Penalty",
+    category: "Payroll",
+    description: "Every 2 late marks in a month equal 0.5 absent day for payroll deduction.",
+  },
+  {
+    code: "OT-60",
+    name: "Overtime Eligibility",
+    category: "Payroll",
+    description: "Overtime requires at least 60 full minutes after 06:30 PM and a reason.",
+  },
+];
+
 function dayOffset(offset) {
   const date = startOfDay(new Date());
   date.setDate(date.getDate() + offset);
@@ -319,11 +397,28 @@ async function createEmployee(record, password = "Employee@123") {
     $or: [{ email: record.email }, { employeeId: record.employeeId }],
   });
   if (existing) return existing;
+  const manager = await User.findOne({
+    email: REPORTING_MANAGER[record.employeeId],
+    role: "manager",
+  }).select("_id");
   return User.create({
     ...record,
+    employeeCode: record.employeeCode || record.employeeId,
     role: "employee",
+    managerId: manager?._id || null,
+    mustChangePassword: false,
     password: await bcrypt.hash(password, 10),
   });
+}
+
+// Keeps legacy seeded accounts compatible with the admin-facing employeeCode.
+async function ensureEmployeeCodes() {
+  const users = await User.find({
+    $or: [{ employeeCode: { $exists: false } }, { employeeCode: null }, { employeeCode: "" }],
+  }).select("_id employeeId");
+  for (const user of users) {
+    await User.updateOne({ _id: user._id }, { $set: { employeeCode: user.employeeId } });
+  }
 }
 
 export async function ensureDefaultAccounts() {
@@ -341,6 +436,7 @@ export async function ensureDefaultAccounts() {
     existing.password = hashed;
     existing.role = account.role;
     existing.employeeId = account.employeeId;
+    existing.employeeCode = account.employeeId;
     existing.status = "Active";
     if (!existing.name) existing.name = account.name;
     await existing.save();
@@ -351,6 +447,27 @@ async function seedStaff() {
   for (const person of STAFF) {
     await createEmployee(person);
   }
+}
+
+// One-time backfill so employees created before managers existed get a reporting manager.
+// The marker keeps a later admin choice (including "unassigned") from being overwritten.
+async function assignReportingManagers() {
+  if (await Master.exists({ type: "settings", code: "MGR-MAP-SEED" })) return;
+  for (const [code, email] of Object.entries(REPORTING_MANAGER)) {
+    const manager = await User.findOne({ email, role: "manager" }).select("_id");
+    if (!manager) continue;
+    await User.updateOne(
+      { employeeId: code, role: "employee", managerId: null },
+      { $set: { managerId: manager._id } },
+    );
+  }
+  await Master.create({
+    type: "settings",
+    name: "Reporting Manager Mapping",
+    code: "MGR-MAP-SEED",
+    description: "Seeded reporting manager assignments",
+    isActive: true,
+  });
 }
 
 async function seedMasters() {
@@ -364,6 +481,54 @@ async function seedMasters() {
       isActive: true,
     })),
   );
+}
+
+// Keeps the built-in rules aligned with the shift policy without overwriting admin edits.
+async function ensureDefaultRules() {
+  const effectiveDate = new Date("2026-01-01T00:00:00.000Z");
+  for (const rule of DEFAULT_RULES) {
+    const existing = await Master.findOne({ type: "rules", code: rule.code });
+    if (!existing) {
+      await Master.create({
+        type: "rules",
+        ...rule,
+        effectiveDate,
+        isActive: true,
+      });
+      continue;
+    }
+    const patch = {};
+    if (!existing.category) patch.category = rule.category;
+    if (!existing.effectiveDate) patch.effectiveDate = effectiveDate;
+    if (
+      !existing.description ||
+      /09:00 AM|06:00 PM|10 minutes after/i.test(existing.description)
+    ) {
+      patch.description = rule.description;
+    }
+    if (Object.keys(patch).length) {
+      await Master.updateOne({ _id: existing._id }, { $set: patch });
+    }
+  }
+}
+
+// Projects back existing expense claims; upserted so older databases pick them up too.
+async function ensureProjectMasters() {
+  for (const project of DEFAULT_PROJECTS) {
+    await Master.updateOne(
+      { type: "project", code: project.code },
+      {
+        $setOnInsert: {
+          type: "project",
+          name: project.name,
+          code: project.code,
+          description: project.details,
+          isActive: true,
+        },
+      },
+      { upsert: true },
+    );
+  }
 }
 
 async function seedAttendance() {
@@ -459,6 +624,7 @@ async function seedAttendance() {
     if (!employee) continue;
     docs.push({
       employeeId: employee._id,
+      managerId: employee.managerId || null,
       date: dayOffset(0),
       punchInTime: row.in,
       punchOutTime: row.out,
@@ -486,6 +652,7 @@ async function seedAttendance() {
       const times = punchFor(status);
       docs.push({
         employeeId: employee._id,
+        managerId: employee.managerId || null,
         date: dayOffset(-offset),
         punchInTime: times.in,
         punchOutTime: times.out,
@@ -556,6 +723,9 @@ async function seedExpenses() {
   await Expense.insertMany([
     {
       employeeId: id("10001"),
+      projectName: "Andheri Plant LT Panel",
+      projectCode: "PRJ-ANDH",
+      projectDetails: "LT panel rebuild · Andheri East plant",
       category: "Travel",
       amount: 2450,
       description: "Cab to Andheri site and return.",
@@ -564,6 +734,9 @@ async function seedExpenses() {
     },
     {
       employeeId: id("10001"),
+      projectName: "Andheri Plant LT Panel",
+      projectCode: "PRJ-ANDH",
+      projectDetails: "LT panel rebuild · Andheri East plant",
       category: "Food",
       amount: 640,
       description: "Client working lunch.",
@@ -572,6 +745,9 @@ async function seedExpenses() {
     },
     {
       employeeId: id("10002"),
+      projectName: "Pune Line 2",
+      projectCode: "PRJ-PUN2",
+      projectDetails: "Line 2 control panel upgrade · Pune unit",
       category: "Food",
       amount: 860,
       description: "Site team meals.",
@@ -580,6 +756,9 @@ async function seedExpenses() {
     },
     {
       employeeId: id("10003"),
+      projectName: "Pune Line 2",
+      projectCode: "PRJ-PUN2",
+      projectDetails: "Line 2 control panel upgrade · Pune unit",
       category: "Supplies",
       amount: 5320,
       description: "Replacement connectors and cable ties.",
@@ -589,6 +768,9 @@ async function seedExpenses() {
     },
     {
       employeeId: id("10006"),
+      projectName: "Ahmedabad Order",
+      projectCode: "PRJ-AMDB",
+      projectDetails: "Service order execution · Ahmedabad branch",
       category: "Travel",
       amount: 7800,
       description: "Pune to Mumbai overnight review.",
@@ -597,6 +779,9 @@ async function seedExpenses() {
     },
     {
       employeeId: id("10005"),
+      projectName: "Nashik Substation",
+      projectCode: "PRJ-NSK",
+      projectDetails: "Substation retrofit and testing · Nashik site",
       category: "Loan",
       amount: 1200,
       description: "Courier of signed payroll packs.",
@@ -670,7 +855,16 @@ async function seedTasks() {
   if ((await Task.countDocuments()) > 0) return;
   const users = await User.find({ role: "employee" });
   const id = (code) => users.find((user) => user.employeeId === code)?._id;
-  await Task.insertMany([
+  const assignerFor = async (employeeCode) => {
+    const employee = users.find((user) => user.employeeId === employeeCode);
+    const manager = employee?.managerId
+      ? await User.findById(employee.managerId).select("name role")
+      : null;
+    return manager
+      ? { assignedBy: manager._id, assignedByName: manager.name, assignedByRole: "Manager" }
+      : { assignedBy: null, assignedByName: "KP Admin", assignedByRole: "Admin" };
+  };
+  const taskSeed = [
     {
       employeeId: id("10001"),
       title: "Site drawing review — Andheri plant",
@@ -728,21 +922,112 @@ async function seedTasks() {
       status: "Pending",
       dueDate: dayOffset(1),
     },
-  ]);
+  ];
+  for (const task of taskSeed) {
+    const code = users.find((user) => String(user._id) === String(task.employeeId))?.employeeId;
+    const assigner = await assignerFor(code);
+    await Task.create({ ...task, ...assigner });
+  }
+}
+
+function parseJoinDate() {
+  return new Date(new Date().getFullYear(), 0, 15);
+}
+
+// Idempotent backfills so existing databases pick up the new profile fields.
+async function backfillProfiles() {
+  const missingJoining = await User.find({ joiningDate: null });
+  for (const person of missingJoining) {
+    person.joiningDate = person.createdAt || parseJoinDate();
+    await person.save();
+  }
+  const seedEmployee = await User.findOne({ employeeId: "10001" });
+  if (seedEmployee && !seedEmployee.bankName) {
+    seedEmployee.altPhone = seedEmployee.altPhone || "9820010001";
+    seedEmployee.address =
+      seedEmployee.address || "B-402, Sai Residency, Andheri East, Mumbai 400069";
+    seedEmployee.emergencyContactName =
+      seedEmployee.emergencyContactName || "Sunita Raut (Mother)";
+    seedEmployee.emergencyContactPhone =
+      seedEmployee.emergencyContactPhone || "9820010002";
+    seedEmployee.bankName = "HDFC Bank";
+    seedEmployee.accountHolderName = seedEmployee.name;
+    seedEmployee.accountNumber = "50100234567890";
+    seedEmployee.ifscCode = "HDFC0000123";
+    seedEmployee.upiId = "tanushri.raut@okhdfcbank";
+    seedEmployee.panNumber = "ABCPR1234D";
+    seedEmployee.aadhaarNumber = "4123 5678 9012";
+    await seedEmployee.save();
+  }
+}
+
+async function backfillTaskAssigners() {
+  const pending = await Task.find({ $or: [{ assignedByName: "" }, { assignedByName: null }] });
+  for (const task of pending) {
+    const employee = await User.findById(task.employeeId).select("managerId");
+    const manager = employee?.managerId
+      ? await User.findById(employee.managerId).select("name role")
+      : null;
+    task.assignedBy = manager?._id || null;
+    task.assignedByName = manager?.name || "KP Admin";
+    task.assignedByRole = manager ? "Manager" : "Admin";
+    await task.save();
+  }
+}
+
+async function backfillAdvanceReviewers() {
+  const decided = await AdvancePayment.find({
+    status: { $in: ["Approved", "Rejected"] },
+    reviewedByName: "",
+  });
+  for (const advance of decided) {
+    const name = advance.remarkBy || "KP Admin";
+    const reviewer = await User.findOne({ name }).select("_id role");
+    advance.reviewedBy = reviewer?._id || null;
+    advance.reviewedByName = name;
+    advance.reviewedByRole = reviewer?.role === "manager" ? "Manager" : "Admin";
+    await advance.save();
+  }
+}
+
+// Leaves and expenses store the reporting manager they were routed to. Existing rows created
+// before that field existed fall back to the employee's current manager.
+async function backfillRecordManagers() {
+  for (const Model of [Leave, Expense]) {
+    const pending = await Model.find({ managerId: null }).select("_id employeeId");
+    for (const record of pending) {
+      const employee = await User.findById(record.employeeId).select("managerId");
+      if (!employee?.managerId) continue;
+      await Model.updateOne(
+        { _id: record._id, managerId: null },
+        { $set: { managerId: employee.managerId } },
+      );
+    }
+  }
 }
 
 export async function seed() {
   await ensureDefaultAccounts();
   await seedStaff();
+  await ensureEmployeeCodes();
+  await assignReportingManagers();
   await seedMasters();
+  await ensureDefaultRules();
+  await ensureProjectMasters();
   await seedAttendance();
   await seedLeaves();
   await seedExpenses();
   await seedAdvances();
   await seedPayroll();
   await seedTasks();
+  await backfillProfiles();
+  await backfillTaskAssigners();
+  await backfillAdvanceReviewers();
+  await backfillRecordManagers();
   console.log("Seed ready.");
   console.log("Admin portal     admin@kpindustries.com / Admin@123");
   console.log("Employee portal  employee@kpindustries.com / Employee@123");
   console.log("Employee alias   rohan@kpindustries.com / Employee@123");
+  console.log("Manager portal   manager.a@kpindustries.com / Manager@123");
+  console.log("Manager portal   manager.b@kpindustries.com / Manager@123");
 }

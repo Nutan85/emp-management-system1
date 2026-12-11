@@ -9,6 +9,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor/android": "^9.1.0",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/core": "^9.1.0",
     "axios": "^1.22.0",
     "lucide-react": "^0.544.0",
     "react": "^19.1.1",

@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Banknote, CalendarCheck, ClipboardList, LayoutDashboard, ListTodo, LogOut, Menu, Receipt, Wallet } from 'lucide-react';
+import { Banknote, CalendarCheck, ChevronRight, ClipboardList, FileText, LayoutDashboard, ListTodo, LogOut, Menu, Receipt, ScrollText, Wallet } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import EmployeeProfileDrawer from './EmployeeProfileDrawer';
+import { Avatar } from './ui';
 
 const LINKS = [
   { to: '/employee', label: 'Overview', icon: LayoutDashboard, end: true },
   { to: '/employee/attendance', label: 'Attendance', icon: CalendarCheck },
   { to: '/employee/tasks', label: 'My Tasks', icon: ListTodo },
+  { to: '/employee/daily-work', label: 'Daily Work', icon: FileText },
   { to: '/employee/leave', label: 'Leave', icon: ClipboardList },
   { to: '/employee/expenses', label: 'Expenses', icon: Receipt },
   { to: '/employee/advance-payment', label: 'Advance Payment', icon: Banknote },
   { to: '/employee/payment', label: 'Payment', icon: Wallet },
+  { to: '/employee/rules', label: 'Rules & Policies', icon: ScrollText },
 ];
 
 export default function EmployeeLayout() {
@@ -18,6 +22,7 @@ export default function EmployeeLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   useEffect(() => {
     setOpen(false);
@@ -32,7 +37,7 @@ export default function EmployeeLayout() {
           <p className="text-xs text-slate-500">Employee portal</p>
         </div>
       </div>
-      <nav className="flex-1 space-y-1 px-3">
+      <nav className="flex-1 space-y-1 overflow-y-auto px-3 pb-4">
         {LINKS.map((link) => (
           <NavLink
             key={link.to}
@@ -50,10 +55,20 @@ export default function EmployeeLayout() {
           </NavLink>
         ))}
       </nav>
-      <div className="border-t border-slate-100 p-4">
-        <p className="text-sm font-semibold text-slate-800">{user?.name}</p>
-        <p className="text-xs text-slate-500">{user?.designation}</p>
-        <p className="text-xs text-slate-400">ID {user?.employeeId}</p>
+      <div className="border-t border-slate-100 p-3">
+        <button
+          type="button"
+          onClick={() => setProfileOpen(true)}
+          className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition hover:bg-slate-50"
+          title="Open my profile"
+        >
+          <Avatar name={user?.name} src={user?.profilePhoto} size="h-9 w-9" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-slate-800">{user?.name}</p>
+            <p className="truncate text-xs text-slate-500">{user?.designation} · ID {user?.employeeId}</p>
+          </div>
+          <ChevronRight size={15} className="text-slate-400" />
+        </button>
       </div>
     </div>
   );
@@ -75,7 +90,7 @@ export default function EmployeeLayout() {
             type="button"
             onClick={() => {
               logout();
-              navigate('/employee/login');
+              navigate('/login');
             }}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
           >
@@ -87,6 +102,7 @@ export default function EmployeeLayout() {
           <Outlet />
         </main>
       </div>
+      <EmployeeProfileDrawer open={profileOpen} onClose={() => setProfileOpen(false)} />
     </div>
   );
 }

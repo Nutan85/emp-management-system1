@@ -46,12 +46,54 @@ export function formatDuration(ms) {
   return `${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m`;
 }
 
-export function isLatePunch(day, timeStr) {
+export const SHIFT_START = '09:30 AM';
+export const SHIFT_END = '06:30 PM';
+export const LATE_CUTOFF = '10:00 AM';
+export const LATE_GRACE_MINUTES = 30;
+export const MIN_OVERTIME_MINUTES = 60;
+
+function timeOnDay(day, hours, minutes) {
+  const date = startOfDay(day);
+  date.setHours(hours, minutes, 0, 0);
+  return date;
+}
+
+export function lateMinutesOn(day, timeStr) {
   const punched = parseTimeOnDate(day, timeStr);
-  if (!punched) return false;
-  const cutoff = startOfDay(day);
-  cutoff.setHours(9, 30, 0, 0);
-  return punched > cutoff;
+  if (!punched) return 0;
+  const cutoff = timeOnDay(day, 10, 0);
+  return Math.max(0, Math.round((punched - cutoff) / 60000));
+}
+
+export function isLatePunch(day, timeStr) {
+  return lateMinutesOn(day, timeStr) > 0;
+}
+
+export function afterShiftMinutesOn(day, timeStr) {
+  const punched = parseTimeOnDate(day, timeStr);
+  if (!punched) return 0;
+  const shiftEnd = timeOnDay(day, 18, 30);
+  return Math.max(0, Math.round((punched - shiftEnd) / 60000));
+}
+
+// Only full extra hours after the shift end count (minimum 60 minutes).
+export function overtimeMinutesOn(day, timeStr) {
+  const extra = afterShiftMinutesOn(day, timeStr);
+  return extra >= MIN_OVERTIME_MINUTES ? extra : 0;
+}
+
+export function latePenaltyDays(lateCount) {
+  return Math.floor(Math.max(0, Number(lateCount) || 0) / 2) * 0.5;
+}
+
+export function overtimeMinutesForLog(log, fallbackDay) {
+  if (!log) return 0;
+  if (Number(log.overtimeMinutes) > 0) return Number(log.overtimeMinutes);
+  if (log.punchOutTime) return overtimeMinutesOn(fallbackDay || log.date, log.punchOutTime);
+  const match = String(log.totalHours || '').match(/(\d+)\s*h\s*(\d+)\s*m/i);
+  if (!match) return 0;
+  const extra = Number(match[1]) * 60 + Number(match[2]) - 540;
+  return extra >= MIN_OVERTIME_MINUTES ? extra : 0;
 }
 
 export function eachDay(start, end) {

@@ -15,6 +15,7 @@ export default function AdminReports() {
   const [query, setQuery] = useState({
     reportType: 'employeewise-deduction',
     employeeId: '',
+    managerId: '',
     branch: '',
     department: '',
     biometricDevice: '',
@@ -62,6 +63,14 @@ export default function AdminReports() {
           onChange={(value) => setQuery({ ...query, employeeId: value })}
           options={[['','All employees'], ...(filters?.employees || []).map((employee) => [employee._id, `${employee.name} (${employee.employeeId})`])]}
         />
+        {filters?.managers?.length > 0 && (
+          <Select
+            label="Reporting Manager"
+            value={query.managerId}
+            onChange={(value) => setQuery({ ...query, managerId: value })}
+            options={[['', 'All managers'], ...filters.managers.map((manager) => [manager._id, manager.name])]}
+          />
+        )}
         <Select label="Select Branch" value={query.branch} onChange={(value) => setQuery({ ...query, branch: value })} options={options(filters?.branches)} />
         <Select label="Select Department" value={query.department} onChange={(value) => setQuery({ ...query, department: value })} options={options(filters?.departments)} />
         <Select label="Select Biometric Device" value={query.biometricDevice} onChange={(value) => setQuery({ ...query, biometricDevice: value })} options={options(filters?.devices)} />

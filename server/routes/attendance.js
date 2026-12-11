@@ -1,12 +1,19 @@
 import { Router } from 'express';
 import Attendance from '../models/Attendance.js';
 import User from '../models/User.js';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { upload } from '../middleware/upload.js';
+import { employeeScope, managesEmployee } from '../utils/team.js';
 import {
+  afterShiftMinutesOn,
+  eachDay,
   formatDuration,
   formatTime,
   isLatePunch,
+  lateMinutesOn,
+  latePenaltyDays,
+  overtimeMinutesForLog,
+  overtimeMinutesOn,
   parseDateInput,
   parseTimeOnDate,
   startOfDay,
@@ -16,12 +23,31 @@ import {
 const router = Router();
 router.use(requireAuth);
 
-async function rollCall(dateStr) {
+function summarizeRows(rows) {
+  const lateCount = rows.filter(
+    (row) => row.attendance?.isLate || row.status === 'Late Commers',
+  ).length;
+  const overtimeMinutes = rows.reduce(
+    (sum, row) => sum + overtimeMinutesForLog(row.attendance, row.date),
+    0,
+  );
+  return {
+    lateCount,
+    latePenaltyAbsentDays: latePenaltyDays(lateCount),
+    overtimeMinutes,
+    overtimeHours: Math.round((overtimeMinutes / 60) * 10) / 10,
+  };
+}
+
+async function rollCall(dateStr, user, managerId) {
   const day = parseDateInput(dateStr);
   const next = new Date(day);
   next.setDate(next.getDate() + 1);
-  const employees = await User.find({ role: 'employee', status: 'Active' }).sort({ name: 1 });
-  const logs = await Attendance.find({ date: { $gte: day, $lt: next } });
+  const employees = await User.find({ ...employeeScope(user, managerId), status: 'Active' }).sort({ name: 1 });
+  const logs = await Attendance.find({
+    employeeId: { $in: employees.map((employee) => employee._id) },
+    date: { $gte: day, $lt: next },
+  });
   const byEmployee = new Map(logs.map((log) => [String(log.employeeId), log]));
   const rows = employees.map((employee) => {
     const attendance = byEmployee.get(String(employee._id)) || null;
@@ -32,6 +58,7 @@ async function rollCall(dateStr) {
     };
   });
   const count = (status) => rows.filter((row) => row.status === status).length;
+  const summary = summarizeRows(rows);
   return {
     date: toDateKey(day),
     stats: {
@@ -41,14 +68,66 @@ async function rollCall(dateStr) {
       halfDay: count('Half Day'),
       late: count('Late Commers'),
       onLeave: count('On Leave'),
+      ...summary,
     },
     rows,
   };
 }
 
-router.get('/', requireAdmin, async (req, res, next) => {
+// Weekly/monthly roll call: one row per employee per day in the inclusive range.
+async function rollRange(fromStr, toStr, user, managerId) {
+  const span = eachDay(parseDateInput(fromStr), parseDateInput(toStr));
+  const days = (span.length ? span : [startOfDay()]).reverse();
+  const first = days[days.length - 1];
+  const last = days[0];
+  const next = new Date(last);
+  next.setDate(next.getDate() + 1);
+  const employees = await User.find({ ...employeeScope(user, managerId), status: 'Active' }).sort({ name: 1 });
+  const employeeIds = employees.map((employee) => employee._id);
+  const logs = await Attendance.find({
+    employeeId: { $in: employeeIds },
+    date: { $gte: first, $lt: next },
+  });
+  const byKey = new Map(
+    logs.map((log) => [`${String(log.employeeId)}|${toDateKey(log.date)}`, log]),
+  );
+  const rows = [];
+  for (const day of days) {
+    for (const employee of employees) {
+      const attendance = byKey.get(`${String(employee._id)}|${toDateKey(day)}`) || null;
+      rows.push({
+        date: toDateKey(day),
+        employee,
+        attendance,
+        status: attendance?.status || 'Absent',
+      });
+    }
+  }
+  const count = (status) => rows.filter((row) => row.status === status).length;
+  const summary = summarizeRows(rows);
+  return {
+    from: toDateKey(first),
+    to: toDateKey(last),
+    days: days.length,
+    stats: {
+      total: rows.length,
+      present: count('Present'),
+      absent: count('Absent'),
+      halfDay: count('Half Day'),
+      late: count('Late Commers'),
+      onLeave: count('On Leave'),
+      ...summary,
+    },
+    rows,
+  };
+}
+
+router.get('/', requireManagerOrAdmin, async (req, res, next) => {
   try {
-    res.json(await rollCall(req.query.date));
+    if (req.query.from && req.query.to) {
+      return res.json(await rollRange(req.query.from, req.query.to, req.user, req.query.managerId));
+    }
+    res.json(await rollCall(req.query.date, req.user, req.query.managerId));
   } catch (error) {
     next(error);
   }
@@ -57,18 +136,60 @@ router.get('/', requireAdmin, async (req, res, next) => {
 router.get('/me', async (req, res, next) => {
   try {
     if (req.user.role !== 'employee') return res.status(403).json({ message: 'Employee access required' });
-    const logs = await Attendance.find({ employeeId: req.user.id }).sort({ date: -1 }).limit(45);
-    const today = logs.find((log) => toDateKey(log.date) === toDateKey(new Date())) || null;
-    res.json({ today, logs });
+    const filter = { employeeId: req.user.id };
+    if (req.query.month && /^\d{4}-\d{2}$/.test(req.query.month)) {
+      const [year, month] = req.query.month.split('-').map(Number);
+      filter.date = { $gte: new Date(year, month - 1, 1), $lt: new Date(year, month, 1) };
+    }
+    const logs = await Attendance.find(filter).sort({ date: -1 }).limit(req.query.month ? 32 : 90);
+    const todayRecord = await Attendance.findOne({ employeeId: req.user.id, date: startOfDay() });
+    const monthKey = /^\d{4}-\d{2}$/.test(req.query.month || '')
+      ? req.query.month
+      : `${startOfDay().getFullYear()}-${String(startOfDay().getMonth() + 1).padStart(2, '0')}`;
+    const [summaryYear, summaryMonth] = monthKey.split('-').map(Number);
+    const monthStart = new Date(summaryYear, summaryMonth - 1, 1);
+    const monthEnd = new Date(summaryYear, summaryMonth, 1);
+    const monthLogs = req.query.month
+      ? logs.filter((log) => log.date >= monthStart && log.date < monthEnd)
+      : await Attendance.find({
+          employeeId: req.user.id,
+          date: { $gte: monthStart, $lt: monthEnd },
+        });
+    const summary = summarizeRows(
+      monthLogs.map((log) => ({ date: log.date, status: log.status, attendance: log })),
+    );
+    res.json({ today: todayRecord || null, logs, summary: { month: monthKey, ...summary } });
   } catch (error) {
     next(error);
   }
 });
 
-router.get('/logs/:employeeId', requireAdmin, async (req, res, next) => {
+// Capture the overtime reason while the employee is still working after 06:30 PM.
+router.patch('/me/overtime-reason', async (req, res, next) => {
+  try {
+    if (req.user.role !== 'employee') return res.status(403).json({ message: 'Employee access required' });
+    const record = await Attendance.findOne({ employeeId: req.user.id, date: startOfDay() });
+    if (!record?.punchInTime) {
+      return res.status(400).json({ message: 'Punch in before adding an overtime reason' });
+    }
+    if (record.punchOutTime) {
+      return res.status(400).json({ message: 'Overtime reason can no longer be edited after punch out' });
+    }
+    record.overtimeReason = String(req.body.overtimeReason || '').trim().slice(0, 300);
+    await record.save();
+    res.json({ attendance: record });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/logs/:employeeId', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const employee = await User.findById(req.params.employeeId);
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
+    if (!managesEmployee(req.user, employee)) {
+      return res.status(403).json({ message: 'This employee is not in your team' });
+    }
     const logs = await Attendance.find({ employeeId: employee._id }).sort({ date: -1 }).limit(60);
     res.json({ employee, logs });
   } catch (error) {
@@ -90,6 +211,7 @@ router.post('/punch', upload.single('snapshot'), async (req, res, next) => {
     const stamp = formatTime(capturedAt);
     const snapshotUrl = `/uploads/${req.file.filename}`;
     const location = String(req.body.location || '').trim().slice(0, 180) || 'Location unavailable';
+    const employee = await User.findById(req.user.id).select('managerId');
     let record = await Attendance.findOne({ employeeId: req.user.id, date: day });
 
     if (action === 'in') {
@@ -97,60 +219,132 @@ router.post('/punch', upload.single('snapshot'), async (req, res, next) => {
       if (record?.status === 'On Leave') {
         return res.status(400).json({ message: 'You are marked on leave today' });
       }
-      const status = isLatePunch(day, stamp) ? 'Late Commers' : 'Present';
+      const lateMinutes = lateMinutesOn(day, stamp);
+      const isLate = lateMinutes > 0;
       if (!record) {
         record = new Attendance({ employeeId: req.user.id, date: day });
       }
+      record.managerId = employee?.managerId || null;
       record.punchInTime = stamp;
       record.punchInAt = capturedAt;
       record.punchInLocation = location;
       record.snapshotUrl = snapshotUrl;
-      record.status = status;
+      record.isLate = isLate;
+      record.lateMinutes = lateMinutes;
+      record.status = isLatePunch(day, stamp) ? 'Late Commers' : 'Present';
       record.breakHours = '00h 00m';
       await record.save();
-      return res.json({ attendance: record, message: `Punched in at ${stamp}` });
+      return res.json({
+        attendance: record,
+        message: isLate
+          ? `Punched in at ${stamp} · late by ${lateMinutes} minute${lateMinutes === 1 ? '' : 's'}`
+          : `Punched in at ${stamp}`,
+      });
     }
 
     if (!record?.punchInTime) return res.status(400).json({ message: 'Punch in before punching out' });
     if (record.punchOutTime) return res.status(400).json({ message: 'You have already punched out today' });
 
+    const overtimeReason = String(req.body.overtimeReason || '').trim().slice(0, 300);
+    if (afterShiftMinutesOn(day, stamp) > 0 && !overtimeReason) {
+      return res.status(400).json({
+        message: 'Add an overtime reason before punching out after 06:30 PM',
+      });
+    }
+
     const start = parseTimeOnDate(day, record.punchInTime);
     const end = parseTimeOnDate(day, stamp);
     const totalHours = start && end ? formatDuration(end - start) : '00h 00m';
     const minutes = start && end ? Math.round((end - start) / 60000) : 0;
+    const overtimeMinutes = overtimeMinutesOn(day, stamp);
+    record.managerId = employee?.managerId || null;
     record.punchOutTime = stamp;
     record.punchOutAt = capturedAt;
     record.punchOutLocation = location;
     record.punchOutSnapshotUrl = snapshotUrl;
     record.totalHours = totalHours;
     record.breakHours = minutes >= 300 ? '00h 30m' : '00h 00m';
+    record.overtimeMinutes = overtimeMinutes;
+    record.overtimeReason = overtimeReason;
     if (minutes > 0 && minutes < 300 && record.status !== 'On Leave') record.status = 'Half Day';
     await record.save();
-    res.json({ attendance: record, message: `Punched out at ${stamp}` });
+    const overtimeNote = overtimeMinutes
+      ? ` · ${Math.round((overtimeMinutes / 60) * 10) / 10} h qualified overtime`
+      : '';
+    res.json({ attendance: record, message: `Punched out at ${stamp}${overtimeNote}` });
   } catch (error) {
     next(error);
   }
 });
 
-router.post('/remark', requireAdmin, async (req, res, next) => {
+const ATTENDANCE_STATUSES = ['Present', 'Absent', 'Half Day', 'Late Commers', 'On Leave'];
+
+// Manual correction of a single day's attendance from the employee detail page.
+router.put('/log', requireManagerOrAdmin, async (req, res, next) => {
+  try {
+    const employee = await User.findById(req.body.employeeId).select('role managerId');
+    if (!employee || employee.role !== 'employee') {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+    if (!managesEmployee(req.user, employee)) {
+      return res.status(403).json({ message: 'This employee is not in your team' });
+    }
+    const day = parseDateInput(req.body.date);
+    const status = ATTENDANCE_STATUSES.includes(req.body.status) ? req.body.status : 'Present';
+    const punchInTime = String(req.body.punchInTime || '').trim().slice(0, 20);
+    const punchOutTime = String(req.body.punchOutTime || '').trim().slice(0, 20);
+    let totalHours = String(req.body.totalHours || '').trim().slice(0, 20);
+    const start = parseTimeOnDate(day, punchInTime);
+    const end = parseTimeOnDate(day, punchOutTime);
+    if (!totalHours && start && end) totalHours = formatDuration(end - start);
+    const lateMinutes = lateMinutesOn(day, punchInTime);
+    const record = await Attendance.findOneAndUpdate(
+      { employeeId: employee._id, date: day },
+      {
+        $set: {
+          managerId: employee.managerId || null,
+          status,
+          punchInTime,
+          punchOutTime,
+          totalHours: totalHours || '00h 00m',
+          breakHours: String(req.body.breakHours || '').trim().slice(0, 20) || '00h 00m',
+          isLate: lateMinutes > 0,
+          lateMinutes,
+          overtimeMinutes: overtimeMinutesOn(day, punchOutTime),
+          overtimeReason: String(req.body.overtimeReason || '').trim().slice(0, 300),
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.json({ attendance: record });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/remark', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const text = String(req.body.text || '').trim();
     if (!text) return res.status(400).json({ message: 'Remark text is required' });
     const day = parseDateInput(req.body.date);
     const employee = await User.findById(req.body.employeeId);
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    const admin = await User.findById(req.user.id);
+    if (!managesEmployee(req.user, employee)) {
+      return res.status(403).json({ message: 'This employee is not in your team' });
+    }
+    const author = await User.findById(req.user.id);
     let record = await Attendance.findOne({ employeeId: employee._id, date: day });
     if (!record) {
       record = new Attendance({
         employeeId: employee._id,
+        managerId: employee.managerId || null,
         date: day,
         status: 'Absent',
         totalHours: '00h 00m',
         breakHours: '00h 00m',
       });
     }
-    record.remarks.push({ text, authorName: admin?.name || 'Admin' });
+    record.remarks.push({ text, authorName: author?.name || 'Admin' });
     await record.save();
     res.json({ attendance: record });
   } catch (error) {
@@ -158,35 +352,40 @@ router.post('/remark', requireAdmin, async (req, res, next) => {
   }
 });
 
-router.post('/mark-all', requireAdmin, async (req, res, next) => {
+router.post('/mark-all', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const day = parseDateInput(req.body.date);
-    const employees = await User.find({ role: 'employee', status: 'Active' });
+    const employees = await User.find({ ...employeeScope(req.user, req.body.managerId), status: 'Active' });
     for (const employee of employees) {
       const existing = await Attendance.findOne({ employeeId: employee._id, date: day });
       if (existing?.status === 'On Leave') continue;
       if (!existing) {
         await Attendance.create({
           employeeId: employee._id,
+          managerId: employee.managerId || null,
           date: day,
           status: 'Present',
-          punchInTime: '09:00 AM',
-          punchOutTime: '06:00 PM',
+          punchInTime: '09:30 AM',
+          punchOutTime: '06:30 PM',
           totalHours: '09h 00m',
           breakHours: '00h 30m',
+          isLate: false,
+          lateMinutes: 0,
+          overtimeMinutes: 0,
         });
         continue;
       }
+      existing.managerId = employee.managerId || null;
       existing.status = 'Present';
-      if (!existing.punchInTime) existing.punchInTime = '09:00 AM';
+      if (!existing.punchInTime) existing.punchInTime = '09:30 AM';
       if (!existing.punchOutTime) {
-        existing.punchOutTime = '06:00 PM';
+        existing.punchOutTime = '06:30 PM';
         existing.totalHours = '09h 00m';
         existing.breakHours = '00h 30m';
       }
       await existing.save();
     }
-    res.json(await rollCall(toDateKey(day)));
+    res.json(await rollCall(toDateKey(day), req.user, req.body.managerId));
   } catch (error) {
     next(error);
   }

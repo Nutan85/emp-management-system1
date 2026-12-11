@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { LayoutGrid, List, Plus } from 'lucide-react';
 import { api } from '../../api';
 import { Alert, Avatar, Badge, Field, Modal, PageHeader, Spinner, btnDanger, btnGhost, btnPrimary, inputClass } from '../../components/ui';
@@ -7,8 +7,11 @@ import { inr } from '../../lib/format';
 
 const EMPTY = {
   name: '',
+  employeeCode: '',
   email: '',
   password: 'Employee@123',
+  role: 'employee',
+  managerId: '',
   designation: 'SERVICE ENGINEER',
   phone: '',
   salary: '',
@@ -23,10 +26,12 @@ const EMPTY = {
 };
 
 export default function AdminEmployees() {
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const [search, setSearch] = useState(params.get('q') || '');
   const [view, setView] = useState('grid');
   const [employees, setEmployees] = useState(null);
+  const [managers, setManagers] = useState([]);
   const [filters, setFilters] = useState(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState(null);
@@ -44,18 +49,26 @@ export default function AdminEmployees() {
     load(params.get('q') || '');
     setSearch(params.get('q') || '');
     api('/reports/filters').then(setFilters).catch(() => {});
+    api('/employees?role=manager').then((data) => setManagers(data.employees)).catch(() => {});
   }, [params]);
 
   function edit(employee) {
     setForm({
       ...EMPTY,
       ...employee,
+      employeeCode: employee.employeeCode || employee.employeeId || '',
+      role: employee.role || 'employee',
+      managerId: employee.managerId ? String(employee.managerId) : '',
       password: '',
       salary: employee.salary,
       oldBalance: employee.oldBalance,
       loan: employee.loan,
       deduction: employee.deduction,
     });
+  }
+
+  function managerName(id) {
+    return managers.find((manager) => manager._id === String(id))?.name || '—';
   }
 
   async function save(event) {
@@ -126,20 +139,34 @@ export default function AdminEmployees() {
       ) : view === 'grid' ? (
         <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {employees.map((employee) => (
-            <article key={employee._id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <article
+              key={employee._id}
+              onClick={() => navigate(`/admin/employees/${employee._id}`)}
+              className="cursor-pointer rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-teal-300 hover:shadow-md"
+            >
               <div className="flex items-start gap-3">
-                <Avatar name={employee.name} />
+                <Avatar name={employee.name} src={employee.profilePhoto} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold">{employee.name}</p>
-                  <p className="text-xs text-slate-400">{employee.employeeId} · {employee.email}</p>
+                  <p className="text-xs text-slate-400">{employee.employeeCode || employee.employeeId} · {employee.email}</p>
+                  {employee.role !== 'employee' && (
+                    <span className="mt-1 inline-flex rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-semibold capitalize text-teal-700 ring-1 ring-inset ring-teal-200">
+                      {employee.role}
+                    </span>
+                  )}
                 </div>
                 <Badge value={employee.status} />
               </div>
               <p className="mt-4 text-xs font-semibold tracking-wide text-teal-700">{employee.designation}</p>
               <p className="text-sm text-slate-500">{employee.department} · {employee.branch}</p>
+              <p className="mt-2 text-xs text-slate-500">
+                {employee.role === 'manager'
+                  ? 'Manages a team'
+                  : `Reports to: ${managerName(employee.managerId)}`}
+              </p>
               <p className="mt-3 text-xl font-semibold">{inr(employee.balance)}</p>
               <p className="text-xs text-slate-400">Balance</p>
-              <div className="mt-4 flex flex-wrap gap-2">
+              <div className="mt-4 flex flex-wrap gap-2" onClick={(event) => event.stopPropagation()}>
                 <select className={inputClass} value={employee.status} onChange={(event) => setStatus(employee, event.target.value)}>
                   {['Active', 'Pending', 'Inactive'].map((status) => <option key={status}>{status}</option>)}
                 </select>
@@ -154,23 +181,30 @@ export default function AdminEmployees() {
           <table className="min-w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                {['Employee', 'Designation', 'Branch', 'Balance', 'Status', ''].map((heading) => (
+                {['Employee', 'Designation', 'Branch', 'Reports to', 'Balance', 'Status', ''].map((heading) => (
                   <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {employees.map((employee) => (
-                <tr key={employee._id} className="border-t border-slate-100">
+                <tr
+                  key={employee._id}
+                  onClick={() => navigate(`/admin/employees/${employee._id}`)}
+                  className="cursor-pointer border-t border-slate-100 transition hover:bg-slate-50"
+                >
                   <td className="px-4 py-3">
                     <p className="font-medium">{employee.name}</p>
-                    <p className="text-xs text-slate-400">{employee.employeeId}</p>
+                    <p className="text-xs text-slate-400">{employee.employeeCode || employee.employeeId}</p>
                   </td>
                   <td className="px-4 py-3">{employee.designation}</td>
                   <td className="px-4 py-3">{employee.branch}</td>
+                  <td className="px-4 py-3">
+                    {employee.role === 'manager' ? 'Manages a team' : managerName(employee.managerId)}
+                  </td>
                   <td className="px-4 py-3">{inr(employee.balance)}</td>
                   <td className="px-4 py-3"><Badge value={employee.status} /></td>
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
                     <button type="button" className={btnGhost} onClick={() => edit(employee)}>Edit</button>
                   </td>
                 </tr>
@@ -185,13 +219,51 @@ export default function AdminEmployees() {
           <form onSubmit={save} className="grid gap-4 sm:grid-cols-2">
             <Field label="Name"><input className={inputClass} required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
             <Field label="Email"><input className={inputClass} type="email" required value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></Field>
-            <Field label="Password"><input className={inputClass} value={form.password} placeholder={form._id ? 'Leave blank to keep' : 'Employee@123'} onChange={(event) => setForm({ ...form, password: event.target.value })} /></Field>
+            <Field label="Employee code">
+              <input
+                className={inputClass}
+                required={Boolean(form._id)}
+                value={form.employeeCode}
+                placeholder={form._id ? 'Employee code' : 'Leave blank to auto-generate'}
+                onChange={(event) => setForm({ ...form, employeeCode: event.target.value })}
+              />
+            </Field>
+            <Field label="Temporary password">
+              <input
+                className={inputClass}
+                value={form.password}
+                placeholder={form._id ? 'Leave blank to keep' : 'Employee@123'}
+                onChange={(event) => setForm({ ...form, password: event.target.value })}
+              />
+            </Field>
             <Field label="Phone"><input className={inputClass} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></Field>
             <Field label="Designation">
               <input className={inputClass} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })} list="designations" />
               <datalist id="designations">
                 {['SERVICE ENGINEER', 'DESIGN ENGINEER', 'HR EXECUTIVE', 'ACCOUNTS EXECUTIVE'].map((item) => <option key={item} value={item} />)}
               </datalist>
+            </Field>
+            <Field label="Role">
+              <select className={inputClass} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
+                <option value="employee">Employee</option>
+                <option value="manager">Manager</option>
+                <option value="admin">Admin</option>
+              </select>
+            </Field>
+            <Field label="Reporting manager">
+              <select
+                className={inputClass}
+                value={form.managerId}
+                disabled={form.role !== 'employee'}
+                onChange={(event) => setForm({ ...form, managerId: event.target.value })}
+              >
+                <option value="">Unassigned (admin managed)</option>
+                {managers.map((manager) => (
+                  <option key={manager._id} value={manager._id}>
+                    {manager.name} · {manager.designation} ({manager.employeeCode || manager.employeeId})
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field label="Status">
               <select className={inputClass} value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}>

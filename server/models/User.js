@@ -3,12 +3,27 @@ import mongoose from 'mongoose';
 const userSchema = new mongoose.Schema(
   {
     employeeId: { type: String, required: true, unique: true, trim: true },
+    employeeCode: { type: String, trim: true, default: undefined },
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true },
-    role: { type: String, enum: ['employee', 'admin'], default: 'employee' },
+    mustChangePassword: { type: Boolean, default: false },
+    role: { type: String, enum: ['employee', 'manager', 'admin'], default: 'employee' },
+    managerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     designation: { type: String, default: 'SERVICE ENGINEER', trim: true },
     phone: { type: String, default: '', trim: true },
+    altPhone: { type: String, default: '', trim: true },
+    address: { type: String, default: '', trim: true },
+    emergencyContactName: { type: String, default: '', trim: true },
+    emergencyContactPhone: { type: String, default: '', trim: true },
+    bankName: { type: String, default: '', trim: true },
+    accountHolderName: { type: String, default: '', trim: true },
+    accountNumber: { type: String, default: '', trim: true },
+    ifscCode: { type: String, default: '', trim: true },
+    upiId: { type: String, default: '', trim: true },
+    panNumber: { type: String, default: '', trim: true },
+    aadhaarNumber: { type: String, default: '', trim: true },
+    joiningDate: { type: Date, default: null },
     balance: { type: Number, default: 0 },
     salary: { type: Number, default: 0 },
     oldBalance: { type: Number, default: 0 },
@@ -18,6 +33,7 @@ const userSchema = new mongoose.Schema(
     department: { type: String, default: 'Engineering', trim: true },
     salaryTemplate: { type: String, default: 'Standard Monthly', trim: true },
     biometricDevice: { type: String, default: 'BIO-MUM-01', trim: true },
+    profilePhoto: { type: String, default: '', trim: true },
     status: { type: String, enum: ['Active', 'Pending', 'Inactive'], default: 'Active' },
   },
   {
@@ -30,6 +46,15 @@ const userSchema = new mongoose.Schema(
     },
   }
 );
+
+userSchema.index({ employeeCode: 1 }, { unique: true, sparse: true });
+
+// employeeCode is the admin-facing human-readable code; employeeId remains the
+// compatibility field used throughout existing records and seed data.
+userSchema.pre('validate', function syncEmployeeCode() {
+  if (!this.employeeCode && this.employeeId) this.employeeCode = this.employeeId;
+  if (!this.employeeId && this.employeeCode) this.employeeId = this.employeeCode;
+});
 
 export function netBalance({ salary = 0, oldBalance = 0, loan = 0, deduction = 0 }) {
   return Number(salary) + Number(oldBalance) - Number(loan) - Number(deduction);

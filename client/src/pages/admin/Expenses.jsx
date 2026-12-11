@@ -9,6 +9,7 @@ export default function AdminExpenses() {
   const [decision, setDecision] = useState(null);
   const [remark, setRemark] = useState('');
   const [busy, setBusy] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('All');
 
   async function load() {
     try {
@@ -49,22 +50,51 @@ export default function AdminExpenses() {
   if (error && !expenses) return <p className="text-sm text-rose-600">{error}</p>;
   if (!expenses) return <Spinner />;
 
+  const counts = {
+    All: expenses.length,
+    Pending: expenses.filter((expense) => expense.status === 'Pending').length,
+    Approved: expenses.filter((expense) => expense.status === 'Approved').length,
+    Rejected: expenses.filter((expense) => expense.status === 'Rejected').length,
+  };
+  const visibleExpenses = statusFilter === 'All' ? expenses : expenses.filter((expense) => expense.status === statusFilter);
+
   return (
     <div>
       <PageHeader eyebrow="Claims" title="Expense Claims" subtitle="Review travel, food, supplies, loan, and other bills. Claims older than 2 days need special approval code KP-ADMIN. Receipts can be images or PDFs up to 5MB." />
       <Alert>{error}</Alert>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        {['All', 'Pending', 'Approved', 'Rejected'].map((value) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setStatusFilter(value)}
+            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+              statusFilter === value
+                ? 'border-teal-700 bg-teal-700 text-white shadow-sm'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-teal-300 hover:text-teal-700'
+            }`}
+          >
+            {value}
+            <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${statusFilter === value ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+              {counts[value]}
+            </span>
+          </button>
+        ))}
+      </div>
+
       <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                {['Employee', 'Bill date', 'Category', 'Amount', 'Description', 'Receipt', 'Status', 'Remark', 'Decision'].map((heading) => (
+                {['Employee', 'Bill date', 'Project', 'Project details', 'Category', 'Amount', 'Description', 'Receipt', 'Status', 'Remark', 'Decision'].map((heading) => (
                   <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {expenses.map((expense) => (
+              {visibleExpenses.map((expense) => (
                 <tr key={expense._id} className="border-t border-slate-100 align-top">
                   <td className="px-4 py-3">
                     <p className="font-medium">{expense.employeeId?.name}</p>
@@ -74,6 +104,11 @@ export default function AdminExpenses() {
                     {prettyDate(expense.expenseDate || expense.createdAt)}
                     {expense.specialApproval ? <p className="text-xs text-amber-700">Special approval</p> : null}
                   </td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    <p className="font-medium text-slate-800">{expense.projectName || '—'}</p>
+                    {expense.projectCode ? <p className="text-xs text-slate-400">{expense.projectCode}</p> : null}
+                  </td>
+                  <td className="px-4 py-3 max-w-xs text-slate-600">{expense.projectDetails || '—'}</td>
                   <td className="px-4 py-3">{expense.category}</td>
                   <td className="px-4 py-3 font-semibold">{inr(expense.amount)}</td>
                   <td className="px-4 py-3 max-w-xs">{expense.description}</td>
@@ -98,7 +133,11 @@ export default function AdminExpenses() {
             </tbody>
           </table>
         </div>
-        {expenses.length === 0 && <p className="px-5 py-8 text-sm text-slate-400">No expense claims yet.</p>}
+        {visibleExpenses.length === 0 && (
+          <p className="px-5 py-8 text-sm text-slate-400">
+            {expenses.length ? `No ${statusFilter.toLowerCase()} expense claims.` : 'No expense claims yet.'}
+          </p>
+        )}
       </div>
 
       {decision && (
@@ -112,6 +151,11 @@ export default function AdminExpenses() {
               <p className="font-semibold text-slate-900">
                 {decision.expense.employeeId?.name} · {decision.expense.category} · {inr(decision.expense.amount)}
               </p>
+              <p className="mt-1">
+                {decision.expense.projectName || 'Project not recorded'}
+                {decision.expense.projectCode ? ` · ${decision.expense.projectCode}` : ''}
+              </p>
+              {decision.expense.projectDetails && <p className="mt-1 text-xs text-slate-500">{decision.expense.projectDetails}</p>}
               <p className="mt-1">{decision.expense.description}</p>
             </div>
             <Field label={decision.status === 'Rejected' ? 'Rejection reason / remark' : 'Remark (optional)'}>

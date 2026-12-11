@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import AdvancePayment from '../models/AdvancePayment.js';
 import User from '../models/User.js';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { parseDateInput } from '../utils/time.js';
+import { assertTeamEmployee, recordFilter } from '../utils/team.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -37,12 +38,16 @@ function summarize(advances) {
 
 router.get('/', async (req, res, next) => {
   try {
-    const isAdmin = req.user.role === 'admin';
-    const filter = isAdmin ? {} : { employeeId: req.user.id };
+    const filter = await recordFilter(req.user);
+    if (req.query.employeeId && req.user.role !== 'employee') {
+      await assertTeamEmployee(req.user, req.query.employeeId);
+      filter.employeeId = req.query.employeeId;
+    }
     const advances = await AdvancePayment.find(filter)
       .populate('employeeId', 'name employeeId designation department')
+      .populate('reviewedBy', 'name role')
       .sort({ createdAt: -1 });
-    const profile = isAdmin ? null : await User.findById(req.user.id).select('loan deduction salary');
+    const profile = req.user.role === 'employee' ? await User.findById(req.user.id).select('loan deduction salary') : null;
     res.json({
       advances,
       summary: summarize(advances),
@@ -88,7 +93,7 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-router.patch('/:id/status', requireAdmin, async (req, res, next) => {
+router.patch('/:id/status', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const status = req.body.status;
     if (!['Approved', 'Rejected', 'Pending'].includes(status)) {
@@ -100,14 +105,86 @@ router.patch('/:id/status', requireAdmin, async (req, res, next) => {
     }
     const advance = await AdvancePayment.findById(req.params.id);
     if (!advance) return res.status(404).json({ message: 'Advance request not found' });
-    const admin = await User.findById(req.user.id);
+    await assertTeamEmployee(req.user, advance.employeeId);
+    const reviewer = await User.findById(req.user.id).select('name role');
     advance.status = status;
     advance.remark = remark;
-    advance.remarkBy = admin?.name || 'Admin';
-    advance.decidedAt = new Date();
+    advance.remarkBy = reviewer?.name || 'Admin';
+    if (status === 'Pending') {
+      advance.reviewedBy = null;
+      advance.reviewedByName = '';
+      advance.reviewedByRole = '';
+      advance.decidedAt = null;
+    } else {
+      advance.reviewedBy = req.user.id;
+      advance.reviewedByName = reviewer?.name || 'Admin';
+      advance.reviewedByRole = reviewer?.role === 'manager' ? 'Manager' : 'Admin';
+      advance.decidedAt = new Date();
+    }
     await advance.save();
-    const populated = await advance.populate('employeeId', 'name employeeId designation department');
+    const populated = await advance.populate([
+      { path: 'employeeId', select: 'name employeeId designation department' },
+      { path: 'reviewedBy', select: 'name role' },
+    ]);
     res.json({ advance: populated });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Employee edits their own advance request while it is still pending.
+router.patch('/:id', async (req, res, next) => {
+  try {
+    if (req.user.role !== 'employee') {
+      return res.status(403).json({ message: 'Employees edit their own advance requests' });
+    }
+    const advance = await AdvancePayment.findById(req.params.id);
+    if (!advance) return res.status(404).json({ message: 'Advance request not found' });
+    if (String(advance.employeeId) !== String(req.user.id)) {
+      return res.status(403).json({ message: 'You can edit only your advance requests' });
+    }
+    if (advance.status !== 'Pending') {
+      return res.status(409).json({ message: 'This request is already decided and can no longer be edited' });
+    }
+    const amount = Number(req.body.amount ?? advance.amount);
+    const installments = Number(req.body.installments ?? advance.installments);
+    const reason = String(req.body.reason ?? advance.reason).trim();
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ message: 'Enter a valid advance amount' });
+    }
+    if (!Number.isInteger(installments) || installments < 1 || installments > 36) {
+      return res.status(400).json({ message: 'Repayment installments must be between 1 and 36' });
+    }
+    if (!reason) return res.status(400).json({ message: 'Reason is required' });
+    const requiredDate = parseDateInput(req.body.requiredDate || advance.requiredDate);
+    advance.amount = amount;
+    advance.installments = installments;
+    advance.installmentAmount = Math.ceil(amount / installments);
+    advance.reason = reason;
+    advance.requiredDate = requiredDate;
+    await advance.save();
+    res.json({ advance });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Employee cancels (removes) their own pending advance request.
+router.delete('/:id', async (req, res, next) => {
+  try {
+    if (req.user.role !== 'employee') {
+      return res.status(403).json({ message: 'Employees cancel their own advance requests' });
+    }
+    const advance = await AdvancePayment.findById(req.params.id);
+    if (!advance) return res.status(404).json({ message: 'Advance request not found' });
+    if (String(advance.employeeId) !== String(req.user.id)) {
+      return res.status(403).json({ message: 'You can cancel only your advance requests' });
+    }
+    if (advance.status !== 'Pending') {
+      return res.status(409).json({ message: 'Only pending requests can be cancelled' });
+    }
+    await advance.deleteOne();
+    res.json({ ok: true });
   } catch (error) {
     next(error);
   }

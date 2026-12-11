@@ -3,6 +3,10 @@ import mongoose from 'mongoose';
 const expenseSchema = new mongoose.Schema(
   {
     employeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    managerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    projectName: { type: String, default: '', trim: true },
+    projectCode: { type: String, default: '', trim: true },
+    projectDetails: { type: String, default: '', trim: true },
     category: {
       type: String,
       enum: ['Travel', 'Food', 'Supplies', 'Loan', 'Other'],

@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ClipboardList,
   FileBarChart,
+  FileText,
+  KeyRound,
   LayoutDashboard,
   ListTodo,
   LogOut,
@@ -13,8 +15,10 @@ import {
   Receipt,
   Search,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import PasswordChangeModal from './PasswordChange';
 import { MASTER_LINKS } from '../lib/format';
 
 const LINKS = [
@@ -25,7 +29,9 @@ const LINKS = [
   { to: '/admin/leaves', label: 'Leave Requests', icon: ClipboardList },
   { to: '/admin/expenses', label: 'Expense Claims', icon: Receipt },
   { to: '/admin/advances', label: 'Advance Requests', icon: Banknote },
+  { to: '/admin/payroll', label: 'Payroll', icon: Wallet },
   { to: '/admin/tasks', label: 'Task Management', icon: ListTodo },
+  { to: '/admin/daily-work', label: 'Daily Work', icon: FileText },
 ];
 
 function SideNav({ onNavigate }) {
@@ -97,6 +103,7 @@ export default function AdminLayout() {
   const location = useLocation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [passwordOpen, setPasswordOpen] = useState(false);
 
   useEffect(() => {
     setOpen(false);
@@ -137,9 +144,18 @@ export default function AdminLayout() {
             </div>
             <button
               type="button"
+              onClick={() => setPasswordOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+              title="Change password"
+            >
+              <KeyRound size={16} />
+              <span className="hidden sm:inline">Password</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 logout();
-                navigate('/admin/login');
+                navigate('/login');
               }}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
             >
@@ -152,6 +168,7 @@ export default function AdminLayout() {
           <Outlet />
         </main>
       </div>
+      <PasswordChangeModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </div>
   );
 }

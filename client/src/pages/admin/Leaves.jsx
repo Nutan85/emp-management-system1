@@ -9,6 +9,7 @@ export default function AdminLeaves() {
   const [decision, setDecision] = useState(null);
   const [remark, setRemark] = useState('');
   const [busy, setBusy] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('All');
 
   async function load() {
     try {
@@ -50,10 +51,39 @@ export default function AdminLeaves() {
   if (error && !leaves) return <p className="text-sm text-rose-600">{error}</p>;
   if (!leaves) return <Spinner />;
 
+  const counts = {
+    All: leaves.length,
+    Pending: leaves.filter((leave) => leave.status === 'Pending').length,
+    Approved: leaves.filter((leave) => leave.status === 'Approved').length,
+    Rejected: leaves.filter((leave) => leave.status === 'Rejected').length,
+  };
+  const visibleLeaves = statusFilter === 'All' ? leaves : leaves.filter((leave) => leave.status === statusFilter);
+
   return (
     <div>
       <PageHeader eyebrow="Approvals" title="Leave Requests" subtitle="Approve or reject casual, sick, comp off, and earned leave. Approved days are marked On Leave." />
       <Alert>{error}</Alert>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        {['All', 'Pending', 'Approved', 'Rejected'].map((value) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setStatusFilter(value)}
+            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+              statusFilter === value
+                ? 'border-teal-700 bg-teal-700 text-white shadow-sm'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-teal-300 hover:text-teal-700'
+            }`}
+          >
+            {value}
+            <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${statusFilter === value ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+              {counts[value]}
+            </span>
+          </button>
+        ))}
+      </div>
+
       <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
@@ -65,7 +95,7 @@ export default function AdminLeaves() {
               </tr>
             </thead>
             <tbody>
-              {leaves.map((leave) => (
+              {visibleLeaves.map((leave) => (
                 <tr key={leave._id} className="border-t border-slate-100 align-top">
                   <td className="px-4 py-3">
                     <p className="font-medium">{leave.employeeId?.name}</p>
@@ -90,7 +120,11 @@ export default function AdminLeaves() {
             </tbody>
           </table>
         </div>
-        {leaves.length === 0 && <p className="px-5 py-8 text-sm text-slate-400">No leave requests yet.</p>}
+        {visibleLeaves.length === 0 && (
+          <p className="px-5 py-8 text-sm text-slate-400">
+            {leaves.length ? `No ${statusFilter.toLowerCase()} leave requests.` : 'No leave requests yet.'}
+          </p>
+        )}
       </div>
 
       {decision && (

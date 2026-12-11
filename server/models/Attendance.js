@@ -12,6 +12,7 @@ const remarkSchema = new mongoose.Schema(
 const attendanceSchema = new mongoose.Schema(
   {
     employeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    managerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     date: { type: Date, required: true },
     punchInTime: { type: String, default: '' },
     punchOutTime: { type: String, default: '' },
@@ -23,6 +24,10 @@ const attendanceSchema = new mongoose.Schema(
     punchOutAt: { type: Date },
     totalHours: { type: String, default: '' },
     breakHours: { type: String, default: '00h 00m' },
+    isLate: { type: Boolean, default: false },
+    lateMinutes: { type: Number, default: 0 },
+    overtimeMinutes: { type: Number, default: 0 },
+    overtimeReason: { type: String, default: '', trim: true },
     status: {
       type: String,
       enum: ['Present', 'Absent', 'Half Day', 'Late Commers', 'On Leave'],
@@ -34,5 +39,6 @@ const attendanceSchema = new mongoose.Schema(
 );
 
 attendanceSchema.index({ employeeId: 1, date: 1 }, { unique: true });
+attendanceSchema.index({ managerId: 1, date: 1 });
 
 export default mongoose.model('Attendance', attendanceSchema);

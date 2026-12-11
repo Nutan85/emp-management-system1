@@ -17,6 +17,7 @@ import reportRoutes from "./routes/reports.js";
 import masterRoutes from "./routes/masters.js";
 import advanceRoutes from "./routes/advances.js";
 import payrollRoutes from "./routes/payroll.js";
+import dailyWorkRoutes from "./routes/dailyWork.js";
 
 process.env.JWT_SECRET ||= "kp-industries-dev-secret";
 
@@ -49,6 +50,7 @@ app.use("/api/reports", reportRoutes);
 app.use("/api/masters", masterRoutes);
 app.use("/api/advances", advanceRoutes);
 app.use("/api/payroll", payrollRoutes);
+app.use("/api/daily-work", dailyWorkRoutes);
 
 const candidateDistPaths = [
   path.resolve(__dirname, "../client/dist"),

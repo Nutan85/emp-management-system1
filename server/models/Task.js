@@ -8,6 +8,12 @@ const taskSchema = new mongoose.Schema(
     priority: { type: String, enum: ['Urgent', 'Normal', 'Low'], default: 'Normal' },
     status: { type: String, enum: ['Completed', 'Pending', 'In-progress'], default: 'Pending' },
     dueDate: { type: Date, required: true },
+    targetDate: { type: Date, default: null },
+    assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    assignedByName: { type: String, default: '', trim: true },
+    assignedByRole: { type: String, default: '', trim: true },
+    pendingReason: { type: String, default: '', trim: true },
+    pendingReasonAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

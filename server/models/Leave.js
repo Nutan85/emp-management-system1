@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 const leaveSchema = new mongoose.Schema(
   {
     employeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    managerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     leaveType: {
       type: String,
       enum: ['Casual Leave', 'Sick Leave', 'Comp Off', 'Earned Leave'],

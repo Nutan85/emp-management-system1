@@ -3,71 +3,54 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
-import { ensureDefaultAccounts } from "../seed/seed.js";
+import { DEFAULT_ACCOUNTS, ensureDefaultAccounts } from "../seed/seed.js";
 
 const router = Router();
+
+const PORTALS = ["admin", "manager", "employee"];
+const PORTAL_LABEL = { admin: "Admin", manager: "Manager", employee: "Employee" };
 
 const EMAIL_ALIASES = {
   "rohan.mehta@kpindustries.com": "employee@kpindustries.com",
 };
 
-router.post("/signup", async (req, res, next) => {
+// Public self-registration is intentionally disabled. Admins create all accounts.
+router.post("/signup", (_req, res) => {
+  res.status(403).json({
+    message: "Self-registration is disabled. Contact your administrator for an account.",
+    code: "SIGNUP_DISABLED",
+  });
+});
+
+async function changePassword(req, res, next) {
   try {
-    const name = String(req.body.name || "").trim();
-    const email = String(req.body.email || "")
-      .toLowerCase()
-      .trim();
-    const password = String(req.body.password || "");
-    const department = String(req.body.department || "").trim();
-    const designation = String(req.body.designation || "").trim();
-    const employeeId = String(req.body.employeeId || "").trim();
-
-    if (!name || !email || !password || !department || !designation || !employeeId) {
-      return res.status(400).json({
-        message: "Name, email, password, department, designation and employee ID are required",
-      });
+    const currentPassword = String(req.body.currentPassword || "");
+    const newPassword = String(req.body.newPassword || "");
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ message: "Current and new passwords are required" });
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return res.status(400).json({ message: "Enter a valid email address" });
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: "New password must be at least 6 characters" });
     }
-    if (password.length < 6) {
-      return res.status(400).json({ message: "Password must be at least 6 characters" });
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(401).json({ message: "Account no longer exists" });
+    if (!(await bcrypt.compare(currentPassword, user.password))) {
+      return res.status(401).json({ message: "Current password is incorrect" });
     }
-
-    const existing = await User.findOne({ $or: [{ email }, { employeeId }] });
-    if (existing) {
-      return res.status(409).json({
-        message:
-          existing.email === email
-            ? "An account with this email already exists"
-            : "This employee ID is already registered",
-      });
+    if (await bcrypt.compare(newPassword, user.password)) {
+      return res.status(400).json({ message: "New password must be different from the current password" });
     }
-
-    const user = await User.create({
-      employeeId,
-      name,
-      email,
-      password: await bcrypt.hash(password, 10),
-      role: "employee",
-      department,
-      designation,
-      status: "Active",
-    });
-
-    const token = jwt.sign(
-      { id: user._id.toString(), role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" },
-    );
-    res.status(201).json({ token, user });
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.mustChangePassword = false;
+    await user.save();
+    res.json({ message: "Password updated successfully", user });
   } catch (error) {
-    if (error.code === 11000) {
-      return res.status(409).json({ message: "Email or employee ID already exists" });
-    }
     next(error);
   }
-});
+}
+
+router.post("/change-password", requireAuth, changePassword);
+router.patch("/change-password", requireAuth, changePassword);
 
 router.post("/login", async (req, res, next) => {
   try {
@@ -75,7 +58,7 @@ router.post("/login", async (req, res, next) => {
       .toLowerCase()
       .trim();
     const password = String(req.body.password || "");
-    const portal = req.body.portal === "admin" ? "admin" : "employee";
+    const requestedPortal = PORTALS.includes(req.body.portal) ? req.body.portal : null;
     const email = EMAIL_ALIASES[emailRaw] || emailRaw;
 
     if (!email || !password) {
@@ -87,8 +70,7 @@ router.post("/login", async (req, res, next) => {
     let user = await User.findOne({ email });
     if (
       !user &&
-      (email === "admin@kpindustries.com" ||
-        email === "employee@kpindustries.com")
+      DEFAULT_ACCOUNTS.some((account) => account.email === email)
     ) {
       await ensureDefaultAccounts();
       user = await User.findOne({ email });
@@ -99,19 +81,18 @@ router.post("/login", async (req, res, next) => {
     const matches = await bcrypt.compare(password, user.password);
     if (!matches)
       return res.status(401).json({ message: "Invalid email or password" });
-    if (user.role !== portal) {
-      const message =
-        portal === "admin"
-          ? "This account is an employee login. Open the Employee Portal."
-          : "This account is an admin login. Open the Admin Portal.";
-      return res.status(403).json({ message });
+    if (requestedPortal && user.role !== requestedPortal) {
+      const label = PORTAL_LABEL[user.role] || "Employee";
+      return res.status(403).json({
+        message: `This account uses the ${label} Portal. Open the ${label} Portal to sign in.`,
+      });
     }
     if (user.status === "Inactive") {
       return res
         .status(403)
         .json({ message: "This account is inactive. Contact HR." });
     }
-    if (user.status === "Pending" && user.role === "employee") {
+    if (user.status === "Pending" && user.role !== "admin") {
       return res
         .status(403)
         .json({ message: "This account is still pending activation." });

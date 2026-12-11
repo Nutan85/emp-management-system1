@@ -9,6 +9,8 @@ const payrollSchema = new mongoose.Schema(
     absentDays: { type: Number, default: 0 },
     halfDays: { type: Number, default: 0 },
     paidLeaves: { type: Number, default: 0 },
+    lateCount: { type: Number, default: 0 },
+    latePenaltyAbsentDays: { type: Number, default: 0 },
     overtimeHours: { type: Number, default: 0 },
     basicPay: { type: Number, default: 0 },
     hra: { type: Number, default: 0 },

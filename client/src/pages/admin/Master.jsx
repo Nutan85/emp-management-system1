@@ -3,9 +3,10 @@ import { useParams } from 'react-router-dom';
 import { Download, FileText, Upload } from 'lucide-react';
 import { api } from '../../api';
 import { Alert, Badge, Field, Modal, PageHeader, Spinner, btnDanger, btnGhost, btnPrimary, inputClass } from '../../components/ui';
-import { MASTER_LINKS, currentMonthInput, inr, prettyMonth } from '../../lib/format';
+import { MASTER_LINKS, currentMonthInput, inr, prettyDate, prettyMonth } from '../../lib/format';
 
-const EMPTY = { name: '', code: '', description: '' };
+const EMPTY = { name: '', code: '', category: '', description: '', effectiveDate: '', isActive: true };
+const RULE_CATEGORIES = ['Attendance', 'Leave', 'Payroll', 'General'];
 
 export default function MasterPage() {
   const { type } = useParams();
@@ -213,16 +214,50 @@ export default function MasterPage() {
             </div>
           )}
           <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-400">
-            Salary for {prettyMonth(payrollMonth)} · attendance deductions use recorded absences and half days · advances use approved monthly installments.
+            Salary for {prettyMonth(payrollMonth)} · attendance deductions use absences, half days and late-mark penalties (every 2 late marks = 0.5 absent day) · overtime is qualified after 06:30 PM · advances use approved monthly installments.
           </p>
         </section>
       )}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[320px_1fr]">
         <form onSubmit={save} className="h-fit space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <Field label="Name"><input className={inputClass} required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
+          <Field label={type === 'rules' ? 'Rule title' : 'Name'}><input className={inputClass} required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
           <Field label="Code"><input className={inputClass} value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} /></Field>
-          <Field label="Description"><textarea className={inputClass} rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></Field>
+          {type === 'rules' && (
+            <>
+              <Field label="Category">
+                <input
+                  className={inputClass}
+                  list="rule-categories"
+                  value={form.category}
+                  placeholder="Attendance, Payroll..."
+                  onChange={(event) => setForm({ ...form, category: event.target.value })}
+                />
+                <datalist id="rule-categories">
+                  {RULE_CATEGORIES.map((item) => <option key={item} value={item} />)}
+                </datalist>
+              </Field>
+              <Field label="Effective date">
+                <input
+                  className={inputClass}
+                  type="date"
+                  value={form.effectiveDate || ''}
+                  onChange={(event) => setForm({ ...form, effectiveDate: event.target.value })}
+                />
+              </Field>
+            </>
+          )}
+          <Field label="Description"><textarea className={inputClass} rows={type === 'rules' ? 4 : 3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></Field>
+          {type === 'rules' && (
+            <label className="flex items-center gap-2 text-sm text-slate-600">
+              <input
+                type="checkbox"
+                checked={form.isActive !== false}
+                onChange={(event) => setForm({ ...form, isActive: event.target.checked })}
+              />
+              Active (visible to employees and managers)
+            </label>
+          )}
           <div className="flex gap-2">
             <button className={btnPrimary} type="submit">{editing ? 'Update' : 'Add record'}</button>
             {editing && (
@@ -237,9 +272,22 @@ export default function MasterPage() {
             {records.map((record) => (
               <div key={record._id} className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 last:border-b-0 sm:flex-row sm:items-center">
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold">{record.name}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold">{record.name}</p>
+                    {type === 'rules' && (
+                      <>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                          {record.category || 'General'}
+                        </span>
+                        <Badge value={record.isActive ? 'Active' : 'Inactive'} />
+                      </>
+                    )}
+                  </div>
                   <p className="text-xs text-slate-400">{record.code}</p>
                   <p className="mt-1 text-sm text-slate-500">{record.description}</p>
+                  {type === 'rules' && record.effectiveDate && (
+                    <p className="mt-1 text-xs text-slate-400">Effective {prettyDate(record.effectiveDate)}</p>
+                  )}
                 </div>
                 <div className="flex gap-2">
                   <button
@@ -247,7 +295,14 @@ export default function MasterPage() {
                     className={btnGhost}
                     onClick={() => {
                       setEditing(record._id);
-                      setForm({ name: record.name, code: record.code, description: record.description });
+                      setForm({
+                        name: record.name,
+                        code: record.code,
+                        category: record.category || '',
+                        description: record.description,
+                        effectiveDate: record.effectiveDate ? String(record.effectiveDate).slice(0, 10) : '',
+                        isActive: record.isActive !== false,
+                      });
                     }}
                   >
                     Edit

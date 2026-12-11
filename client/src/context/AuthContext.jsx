@@ -33,14 +33,8 @@ export function AuthProvider({ children }) {
     () => ({
       user,
       loading,
-      async login(email, password, portal) {
-        const data = await api('/auth/login', { method: 'POST', body: { email, password, portal } });
-        localStorage.setItem('kp_token', data.token);
-        setUser(data.user);
-        return data.user;
-      },
-      async signup(payload) {
-        const data = await api('/auth/signup', { method: 'POST', body: payload });
+      async login(email, password) {
+        const data = await api('/auth/login', { method: 'POST', body: { email, password } });
         localStorage.setItem('kp_token', data.token);
         setUser(data.user);
         return data.user;
@@ -48,6 +42,11 @@ export function AuthProvider({ children }) {
       logout() {
         localStorage.removeItem('kp_token');
         setUser(null);
+      },
+      async refresh() {
+        const data = await api('/auth/me');
+        setUser(data.user);
+        return data.user;
       },
     }),
     [user, loading]
