@@ -1,7 +1,19 @@
 import mongoose from 'mongoose';
 
+const globalForMongoose = globalThis;
+
 export async function connectDB() {
   mongoose.set('strictQuery', true);
+
+  // Reuse the connection promise across serverless invocations so warm
+  // instances never re-run mongoose.connect (or spawn a second memory server).
+  if (!globalForMongoose.__kpMongoosePromise) {
+    globalForMongoose.__kpMongoosePromise = connectOnce();
+  }
+  return globalForMongoose.__kpMongoosePromise;
+}
+
+async function connectOnce() {
   const uri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/kp_industries';
 
   try {

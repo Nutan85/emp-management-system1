@@ -392,25 +392,6 @@ function punchFor(status) {
   return { in: "", out: "", total: "00h 00m", brk: "00h 00m" };
 }
 
-async function createEmployee(record, password = "Employee@123") {
-  const existing = await User.findOne({
-    $or: [{ email: record.email }, { employeeId: record.employeeId }],
-  });
-  if (existing) return existing;
-  const manager = await User.findOne({
-    email: REPORTING_MANAGER[record.employeeId],
-    role: "manager",
-  }).select("_id");
-  return User.create({
-    ...record,
-    employeeCode: record.employeeCode || record.employeeId,
-    role: "employee",
-    managerId: manager?._id || null,
-    mustChangePassword: false,
-    password: await bcrypt.hash(password, 10),
-  });
-}
-
 // Keeps legacy seeded accounts compatible with the admin-facing employeeCode.
 async function ensureEmployeeCodes() {
   const users = await User.find({
@@ -422,31 +403,55 @@ async function ensureEmployeeCodes() {
 }
 
 export async function ensureDefaultAccounts() {
-  for (const account of DEFAULT_ACCOUNTS) {
-    const { password, ...rest } = account;
-    const hashed = await bcrypt.hash(password, 10);
-    const existing = await User.findOne({
-      $or: [{ email: account.email }, { employeeId: account.employeeId }],
-    });
-    if (!existing) {
-      await User.create({ ...rest, password: hashed });
-      continue;
-    }
-    existing.email = account.email;
-    existing.password = hashed;
-    existing.role = account.role;
-    existing.employeeId = account.employeeId;
-    existing.employeeCode = account.employeeId;
-    existing.status = "Active";
-    if (!existing.name) existing.name = account.name;
-    await existing.save();
-  }
+  await Promise.all(
+    DEFAULT_ACCOUNTS.map(async (account) => {
+      const { password, ...rest } = account;
+      const hashed = await bcrypt.hash(password, 10);
+      const existing = await User.findOne({
+        $or: [{ email: account.email }, { employeeId: account.employeeId }],
+      });
+      if (!existing) {
+        await User.create({ ...rest, password: hashed });
+        return;
+      }
+      existing.email = account.email;
+      existing.password = hashed;
+      existing.role = account.role;
+      existing.employeeId = account.employeeId;
+      existing.employeeCode = account.employeeId;
+      existing.status = "Active";
+      if (!existing.name) existing.name = account.name;
+      await existing.save();
+    }),
+  );
 }
 
+// Bulk-inserts the demo staff in one round-trip group; bcrypt hashes run in
+// parallel so cold starts on serverless stay well under the function timeout.
 async function seedStaff() {
-  for (const person of STAFF) {
-    await createEmployee(person);
-  }
+  const existing = await User.find({
+    $or: [
+      { employeeId: { $in: STAFF.map((p) => p.employeeId) } },
+      { email: { $in: STAFF.map((p) => p.email) } },
+    ],
+  }).select("employeeId email");
+  const have = new Set(existing.flatMap((u) => [u.employeeId, u.email]));
+  const missing = STAFF.filter((p) => !have.has(p.employeeId) && !have.has(p.email));
+  if (!missing.length) return;
+
+  const managers = await User.find({ role: "manager" }).select("_id email");
+  const managerByEmail = Object.fromEntries(managers.map((m) => [m.email, m._id]));
+  const docs = await Promise.all(
+    missing.map(async (person) => ({
+      ...person,
+      employeeCode: person.employeeId,
+      role: "employee",
+      managerId: managerByEmail[REPORTING_MANAGER[person.employeeId]] || null,
+      mustChangePassword: false,
+      password: await bcrypt.hash("Employee@123", 10),
+    })),
+  );
+  await User.insertMany(docs);
 }
 
 // One-time backfill so employees created before managers existed get a reporting manager.
@@ -840,26 +845,29 @@ async function seedPayroll() {
   if ((await Payroll.countDocuments()) > 0) return;
   const now = new Date();
   const people = await User.find({ role: "employee", status: "Active", salary: { $gt: 0 } });
-  for (const person of people) {
-    for (const offset of [2, 1]) {
-      const date = new Date(now.getFullYear(), now.getMonth() - offset, 1);
-      const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-      const snapshot = await computePayroll(person, month);
-      const { monthLabel, ...fields } = snapshot;
-      await Payroll.create({ employeeId: person._id, month, ...fields, status: "Paid" });
-    }
-  }
+  const docs = await Promise.all(
+    people.flatMap((person) =>
+      [2, 1].map(async (offset) => {
+        const date = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+        const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+        const snapshot = await computePayroll(person, month);
+        const { monthLabel, ...fields } = snapshot;
+        return { employeeId: person._id, month, ...fields, status: "Paid" };
+      }),
+    ),
+  );
+  if (docs.length) await Payroll.insertMany(docs);
 }
 
 async function seedTasks() {
   if ((await Task.countDocuments()) > 0) return;
   const users = await User.find({ role: "employee" });
   const id = (code) => users.find((user) => user.employeeId === code)?._id;
-  const assignerFor = async (employeeCode) => {
+  const managers = await User.find({ role: "manager" }).select("_id name");
+  const managerById = Object.fromEntries(managers.map((m) => [String(m._id), m]));
+  const assignerFor = (employeeCode) => {
     const employee = users.find((user) => user.employeeId === employeeCode);
-    const manager = employee?.managerId
-      ? await User.findById(employee.managerId).select("name role")
-      : null;
+    const manager = employee?.managerId ? managerById[String(employee.managerId)] : null;
     return manager
       ? { assignedBy: manager._id, assignedByName: manager.name, assignedByRole: "Manager" }
       : { assignedBy: null, assignedByName: "KP Admin", assignedByRole: "Admin" };
@@ -923,11 +931,11 @@ async function seedTasks() {
       dueDate: dayOffset(1),
     },
   ];
-  for (const task of taskSeed) {
+  const docs = taskSeed.map((task) => {
     const code = users.find((user) => String(user._id) === String(task.employeeId))?.employeeId;
-    const assigner = await assignerFor(code);
-    await Task.create({ ...task, ...assigner });
-  }
+    return { ...task, ...assignerFor(code) };
+  });
+  await Task.insertMany(docs);
 }
 
 function parseJoinDate() {
@@ -1007,23 +1015,38 @@ async function backfillRecordManagers() {
 }
 
 export async function seed() {
+  // Demo data (staff, attendance history, payroll, tasks, …) is created only
+  // once, when the User collection is completely empty. On serverless cold
+  // starts against an already-seeded database this skips the expensive work.
+  const hasUsers = Boolean(await User.exists({ _id: { $exists: true } }));
+
+  // Default portal accounts are always reconciled so built-in logins keep working.
   await ensureDefaultAccounts();
-  await seedStaff();
-  await ensureEmployeeCodes();
-  await assignReportingManagers();
-  await seedMasters();
-  await ensureDefaultRules();
-  await ensureProjectMasters();
-  await seedAttendance();
-  await seedLeaves();
-  await seedExpenses();
-  await seedAdvances();
+  if (!hasUsers) await seedStaff();
+
+  // Independent, self-guarded seeders run concurrently — each still checks its
+  // own collection count, so warm starts degenerate to a few cheap queries.
+  // Payroll waits for advances so seeded deductions are accurate.
+  await Promise.all([
+    ensureEmployeeCodes(),
+    assignReportingManagers(),
+    seedMasters(),
+    ensureDefaultRules(),
+    ensureProjectMasters(),
+    seedAttendance(),
+    seedLeaves(),
+    seedExpenses(),
+    seedAdvances(),
+    seedTasks(),
+  ]);
   await seedPayroll();
-  await seedTasks();
-  await backfillProfiles();
-  await backfillTaskAssigners();
-  await backfillAdvanceReviewers();
-  await backfillRecordManagers();
+
+  await Promise.all([
+    backfillProfiles(),
+    backfillTaskAssigners(),
+    backfillAdvanceReviewers(),
+    backfillRecordManagers(),
+  ]);
   console.log("Seed ready.");
   console.log("Admin portal     admin@kpindustries.com / Admin@123");
   console.log("Employee portal  employee@kpindustries.com / Employee@123");
