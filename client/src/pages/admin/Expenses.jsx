@@ -123,10 +123,14 @@ export default function AdminExpenses() {
                     {expense.remarkBy ? <p className="mt-1 text-xs text-slate-400">— {expense.remarkBy}</p> : null}
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex gap-2">
-                      <button type="button" className={btnGhost} onClick={() => open(expense, 'Approved')}>Approve</button>
-                      <button type="button" className={btnGhost} onClick={() => open(expense, 'Rejected')}>Reject</button>
-                    </div>
+                    {expense.status === 'Pending' ? (
+                      <div className="flex gap-2">
+                        <button type="button" className={btnGhost} onClick={() => open(expense, 'Approved')}>Approve</button>
+                        <button type="button" className={btnGhost} onClick={() => open(expense, 'Rejected')}>Reject</button>
+                      </div>
+                    ) : (
+                      <span className="text-xs font-medium text-slate-400">Finalized</span>
+                    )}
                   </td>
                 </tr>
               ))}

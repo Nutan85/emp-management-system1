@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CameraOff, Clock, ListChecks, LogIn, LogOut, MapPin } from 'lucide-react';
 import { api } from '../../api';
 import { Alert, Badge, PageHeader, Spinner, btnGhost, btnPrimary } from '../../components/ui';
+import RegularizationPanel from '../../components/RegularizationPanel';
 import { currentMonthInput, prettyDate, todayInput } from '../../lib/format';
 
 const PERIODS = ['Daily', 'Weekly', 'Monthly', 'All'];
@@ -223,6 +224,7 @@ export default function EmployeeAttendance() {
         {[
           ['history', 'History & punches'],
           ['punch', 'Mark attendance'],
+          ['regularization', 'Missed punch / Regularization'],
         ].map(([value, label]) => (
           <button
             key={value}
@@ -242,7 +244,9 @@ export default function EmployeeAttendance() {
         <div className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div>
       )}
 
-      {tab === 'punch' ? (
+      {tab === 'regularization' ? (
+        <RegularizationPanel />
+      ) : tab === 'punch' ? (
         <div className="grid gap-4 lg:grid-cols-3">
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2">
             <div className="flex flex-wrap items-center justify-between gap-3">

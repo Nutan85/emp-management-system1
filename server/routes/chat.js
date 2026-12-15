@@ -1,0 +1,473 @@
+import fs from 'fs';
+import mongoose from 'mongoose';
+import { Router } from 'express';
+import Conversation from '../models/Conversation.js';
+import Message from '../models/Message.js';
+import User from '../models/User.js';
+import { requireAuth } from '../middleware/auth.js';
+import { chatUpload } from '../middleware/chatUpload.js';
+import { refId } from '../utils/team.js';
+
+const router = Router();
+router.use(requireAuth);
+
+const SENDER_FIELDS = 'name role designation profilePhoto employeeId employeeCode';
+const STAFF_ROLES = ['employee', 'manager', 'admin'];
+const ROOM_POPULATE = [
+  { path: 'members', select: SENDER_FIELDS },
+  { path: 'createdBy', select: SENDER_FIELDS },
+];
+const MAX_TEXT = 2000;
+const MAX_ATTACHMENT = 25 * 1024 * 1024;
+const FILE_TYPES = ['image', 'video', 'audio', 'document'];
+
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+const cleanText = (value, max) => String(value ?? '').trim().slice(0, max);
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function typeFromMime(mime = '') {
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
+  return '';
+}
+
+function messagePreview(message) {
+  if (!message) return '';
+  const text = message.text || '';
+  switch (message.type) {
+    case 'text':
+      return text;
+    case 'image':
+      return text ? `Photo: ${text}` : 'Photo';
+    case 'video':
+      return text ? `Video: ${text}` : 'Video';
+    case 'audio':
+      return text ? `Audio: ${text}` : 'Audio message';
+    case 'document':
+      return `Document: ${message.mediaName || 'file'}`;
+    case 'location':
+      return `Location: ${message.location?.label || message.location?.address || 'Shared location'}`;
+    case 'contact':
+      return `Contact: ${message.contact?.name || 'Colleague'}`;
+    case 'poll':
+      return `Poll: ${message.poll?.question || ''}`;
+    case 'event':
+      return `Event: ${message.event?.title || ''}`;
+    case 'sticker':
+      return `${message.sticker || ''} Sticker`.trim();
+    default:
+      return text;
+  }
+}
+
+function serializeLastMessage(message) {
+  if (!message) return null;
+  return {
+    _id: message._id,
+    type: message.type,
+    preview: messagePreview(message),
+    senderName: message.senderId?.name || 'Member',
+    createdAt: message.createdAt,
+  };
+}
+
+async function serializeRoom(room) {
+  const obj = typeof room.toObject === 'function' ? room.toObject() : room;
+  const last = await Message.findOne({ roomId: obj._id })
+    .sort({ createdAt: -1 })
+    .select('type text mediaName sticker location contact poll event senderId createdAt')
+    .populate('senderId', 'name')
+    .lean();
+  return { ...obj, lastMessage: serializeLastMessage(last) };
+}
+
+async function ensureOrganizationRoom() {
+  let room = await Conversation.findOne({ type: 'organization' });
+  if (room) return room;
+  try {
+    room = await Conversation.create({
+      type: 'organization',
+      name: 'Organization',
+      description: 'Company-wide channel for everyone at KP Industries',
+      roomKey: 'organization',
+    });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    room = await Conversation.findOne({ roomKey: 'organization' });
+  }
+  return room;
+}
+
+const fetchPopulatedRoom = (id) => Conversation.findById(id).populate(ROOM_POPULATE);
+
+function canAccessRoom(room, userId) {
+  if (!room) return false;
+  if (room.type === 'organization') return true;
+  return (room.members || []).some((member) => refId(member) === String(userId));
+}
+
+async function findAccessibleRoom(id, userId) {
+  if (!mongoose.isValidObjectId(id)) throw httpError(400, 'Invalid conversation id');
+  const room = await fetchPopulatedRoom(id);
+  if (!room) throw httpError(404, 'Conversation not found');
+  if (!canAccessRoom(room, userId)) throw httpError(403, 'You are not a member of this conversation');
+  return room;
+}
+
+function normalizeGroupName(value) {
+  const name = cleanText(value, 80);
+  if (name.length < 2) throw httpError(400, 'Group name must be at least 2 characters');
+  return name;
+}
+
+function parseMemberIds(value) {
+  if (!Array.isArray(value)) throw httpError(400, 'Select group members');
+  const ids = [];
+  for (const raw of value) {
+    const id = String(raw || '').trim();
+    if (!mongoose.isValidObjectId(id)) throw httpError(400, 'One or more selected members are invalid');
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+async function assertStaffUsers(ids) {
+  if (!ids.length) return;
+  const count = await User.countDocuments({ _id: { $in: ids }, role: { $in: STAFF_ROLES } });
+  if (count !== ids.length) throw httpError(400, 'One or more selected members do not exist');
+}
+
+function discardUpload(req) {
+  if (req.file?.path) fs.rmSync(req.file.path, { force: true });
+}
+
+async function loadMessages(roomId, afterParam) {
+  const after = afterParam ? new Date(afterParam) : null;
+  if (after && Number.isNaN(after.getTime())) throw httpError(400, 'Invalid after timestamp');
+  if (after) {
+    return Message.find({ roomId, updatedAt: { $gt: after } })
+      .sort({ updatedAt: 1 })
+      .limit(200)
+      .populate('senderId', SENDER_FIELDS);
+  }
+  const messages = await Message.find({ roomId })
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .populate('senderId', SENDER_FIELDS);
+  return messages.reverse();
+}
+
+function parsePollOptions(value) {
+  let options = value;
+  if (typeof options === 'string') {
+    const trimmed = options.trim();
+    try {
+      options = JSON.parse(trimmed);
+    } catch {
+      options = trimmed.split('\n');
+    }
+  }
+  if (!Array.isArray(options)) throw httpError(400, 'Add at least two poll options');
+  const cleaned = options.map((option) => cleanText(option, 120)).filter(Boolean);
+  if (cleaned.length < 2) throw httpError(400, 'Add at least two poll options');
+  if (cleaned.length > 6) throw httpError(400, 'A poll can have at most six options');
+  return cleaned.map((text) => ({ text, votes: [] }));
+}
+
+function parseLocation(body) {
+  const rawLat = body.latitude;
+  const rawLng = body.longitude;
+  const hasLat = rawLat !== undefined && rawLat !== null && String(rawLat).trim() !== '';
+  const hasLng = rawLng !== undefined && rawLng !== null && String(rawLng).trim() !== '';
+  let latitude = null;
+  let longitude = null;
+  if (hasLat || hasLng) {
+    if (!hasLat || !hasLng) throw httpError(400, 'Enter both latitude and longitude');
+    latitude = Number(rawLat);
+    longitude = Number(rawLng);
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+      throw httpError(400, 'Latitude must be between -90 and 90');
+    }
+    if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      throw httpError(400, 'Longitude must be between -180 and 180');
+    }
+  }
+  const address = cleanText(body.address, 300);
+  const label = cleanText(body.label, 120);
+  if (latitude == null && !address) {
+    throw httpError(400, 'Share your current location or enter an address');
+  }
+  return { latitude, longitude, address, label };
+}
+
+async function buildMessage(req, roomId) {
+  const file = req.file;
+  const text = cleanText(req.body.text, MAX_TEXT);
+  const requestedType = cleanText(req.body.type, 20).toLowerCase();
+  const payload = { roomId, senderId: req.user.id, text: '' };
+
+  if (file) {
+    if (file.size > MAX_ATTACHMENT) throw httpError(400, 'Chat attachment exceeds the 25MB limit');
+    payload.type = typeFromMime(file.mimetype) || 'document';
+    payload.text = text;
+    payload.mediaUrl = `/uploads/${file.filename}`;
+    payload.mediaMime = file.mimetype;
+    payload.mediaName = cleanText(file.originalname, 180) || file.filename;
+    payload.mediaSize = file.size;
+  } else if (!requestedType || requestedType === 'text') {
+    if (!text) throw httpError(400, 'Write a message or attach a file');
+    payload.type = 'text';
+    payload.text = text;
+  } else if (FILE_TYPES.includes(requestedType)) {
+    throw httpError(400, 'Attach a file to send this message');
+  } else if (requestedType === 'sticker') {
+    const sticker = cleanText(req.body.sticker || text, 32);
+    if (!sticker) throw httpError(400, 'Pick a sticker to send');
+    payload.type = 'sticker';
+    payload.sticker = sticker;
+  } else if (requestedType === 'poll') {
+    const question = cleanText(req.body.question, 200);
+    if (!question) throw httpError(400, 'Add a poll question');
+    payload.type = 'poll';
+    payload.poll = { question, options: parsePollOptions(req.body.options) };
+  } else if (requestedType === 'event') {
+    const title = cleanText(req.body.title, 120);
+    if (!title) throw httpError(400, 'Add an event title');
+    const startsAt = new Date(req.body.startsAt);
+    if (!req.body.startsAt || Number.isNaN(startsAt.getTime())) {
+      throw httpError(400, 'Choose a valid event date and time');
+    }
+    payload.type = 'event';
+    payload.event = {
+      title,
+      startsAt,
+      location: cleanText(req.body.location, 160),
+      details: cleanText(req.body.details, 1000),
+    };
+  } else if (requestedType === 'location') {
+    payload.type = 'location';
+    payload.location = parseLocation(req.body);
+  } else if (requestedType === 'contact') {
+    const targetId = String(req.body.userId || '').trim();
+    if (!mongoose.isValidObjectId(targetId)) throw httpError(400, 'Select a colleague to share');
+    const contactUser = await User.findOne({ _id: targetId, role: { $in: STAFF_ROLES } });
+    if (!contactUser) throw httpError(404, 'Colleague not found');
+    payload.type = 'contact';
+    payload.contact = {
+      userId: contactUser._id,
+      name: contactUser.name,
+      role: contactUser.role,
+      designation: contactUser.designation,
+      department: contactUser.department,
+      employeeId: contactUser.employeeCode || contactUser.employeeId,
+      email: contactUser.email,
+      phone: contactUser.phone,
+      profilePhoto: contactUser.profilePhoto,
+    };
+  } else {
+    throw httpError(400, 'Unsupported message type');
+  }
+
+  const created = await Message.create(payload);
+  await Conversation.updateOne({ _id: roomId }, { $set: { lastMessageAt: created.createdAt } });
+  return Message.findById(created._id).populate('senderId', SENDER_FIELDS);
+}
+
+// Organization directory for direct chats, groups and contact cards.
+router.get('/users', async (req, res, next) => {
+  try {
+    const search = cleanText(req.query.search, 80);
+    const filter = { role: { $in: STAFF_ROLES } };
+    if (search) {
+      const rx = new RegExp(escapeRegex(search), 'i');
+      filter.$or = [
+        { name: rx },
+        { email: rx },
+        { employeeId: rx },
+        { employeeCode: rx },
+        { designation: rx },
+        { department: rx },
+        { role: rx },
+      ];
+    }
+    const users = await User.find(filter)
+      .select(`${SENDER_FIELDS} email department phone status`)
+      .sort({ name: 1 });
+    res.json({ users: users.filter((person) => String(person._id) !== String(req.user.id)) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/direct', async (req, res, next) => {
+  try {
+    const targetId = String(req.body.userId || '').trim();
+    if (!mongoose.isValidObjectId(targetId)) throw httpError(400, 'Choose a colleague to chat with');
+    if (targetId === String(req.user.id)) throw httpError(400, 'You cannot start a direct chat with yourself');
+    const target = await User.findOne({ _id: targetId, role: { $in: STAFF_ROLES } }).select('_id');
+    if (!target) throw httpError(404, 'Colleague not found');
+    const pair = [String(req.user.id), String(target._id)].sort();
+    const roomKey = `direct:${pair.join(':')}`;
+    let room = await Conversation.findOne({ roomKey });
+    let created = false;
+    if (!room) {
+      try {
+        room = await Conversation.create({
+          type: 'direct',
+          name: '',
+          roomKey,
+          createdBy: req.user.id,
+          members: pair,
+        });
+        created = true;
+      } catch (error) {
+        if (error?.code !== 11000) throw error;
+        room = await Conversation.findOne({ roomKey });
+      }
+    }
+    const populated = await fetchPopulatedRoom(room._id);
+    res.status(created ? 201 : 200).json({ room: await serializeRoom(populated) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/rooms', async (req, res, next) => {
+  try {
+    const organization = await ensureOrganizationRoom();
+    const [orgRoom, rooms] = await Promise.all([
+      fetchPopulatedRoom(organization._id),
+      Conversation.find({ type: { $in: ['direct', 'group'] }, members: req.user.id })
+        .populate(ROOM_POPULATE)
+        .sort({ lastMessageAt: -1, updatedAt: -1 }),
+    ]);
+    const all = [orgRoom, ...rooms].filter(Boolean);
+    const payload = await Promise.all(all.map((room) => serializeRoom(room)));
+    res.json({ rooms: payload });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/rooms', async (req, res, next) => {
+  try {
+    const name = normalizeGroupName(req.body.name);
+    const selected = parseMemberIds(req.body.memberIds);
+    const memberIds = [...new Set([String(req.user.id), ...selected])];
+    if (memberIds.length < 2) throw httpError(400, 'Select at least one colleague for the group');
+    await assertStaffUsers(memberIds);
+    const created = await Conversation.create({
+      type: 'group',
+      name,
+      createdBy: req.user.id,
+      members: memberIds,
+    });
+    const room = await fetchPopulatedRoom(created._id);
+    res.status(201).json({ room: await serializeRoom(room) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/rooms/:id', async (req, res, next) => {
+  try {
+    const room = await findAccessibleRoom(req.params.id, req.user.id);
+    res.json({ room: await serializeRoom(room) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.patch('/rooms/:id', async (req, res, next) => {
+  try {
+    const accessible = await findAccessibleRoom(req.params.id, req.user.id);
+    if (accessible.type !== 'group') {
+      throw httpError(400, 'Only group chats can be renamed or have members changed');
+    }
+    const updates = {};
+    if (req.body.name !== undefined) updates.name = normalizeGroupName(req.body.name);
+    if (req.body.memberIds !== undefined) {
+      const ids = parseMemberIds(req.body.memberIds);
+      if (!ids.length) throw httpError(400, 'A group must keep at least one member');
+      await assertStaffUsers(ids);
+      updates.members = ids;
+    }
+    if (!Object.keys(updates).length) throw httpError(400, 'Nothing to update');
+    await Conversation.updateOne({ _id: accessible._id }, { $set: updates });
+    const room = await fetchPopulatedRoom(accessible._id);
+    res.json({ room: await serializeRoom(room) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/rooms/:id/messages', async (req, res, next) => {
+  try {
+    const room = await findAccessibleRoom(req.params.id, req.user.id);
+    res.json({ messages: await loadMessages(room._id, req.query.after) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/rooms/:id/messages', chatUpload.single('file'), async (req, res, next) => {
+  try {
+    const room = await findAccessibleRoom(req.params.id, req.user.id);
+    const message = await buildMessage(req, room._id);
+    res.status(201).json({ message });
+  } catch (error) {
+    discardUpload(req);
+    next(error);
+  }
+});
+
+router.post('/messages/:id/vote', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) throw httpError(400, 'Invalid message id');
+    const message = await Message.findById(req.params.id);
+    if (!message) throw httpError(404, 'Message not found');
+    await findAccessibleRoom(message.roomId, req.user.id);
+    if (message.type !== 'poll' || !message.poll) throw httpError(400, 'Only polls can be voted on');
+    const optionIndex = Number(req.body.optionIndex);
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= message.poll.options.length) {
+      throw httpError(400, 'Choose a valid poll option');
+    }
+    const voterId = new mongoose.Types.ObjectId(req.user.id);
+    const selected = message.poll.options[optionIndex];
+    const alreadyVoted = selected.votes.some((vote) => String(vote) === String(voterId));
+    message.poll.options.forEach((option, index) => {
+      option.votes = option.votes.filter((vote) => String(vote) !== String(voterId));
+      if (index === optionIndex && !alreadyVoted) option.votes.push(voterId);
+    });
+    message.markModified('poll');
+    await message.save();
+    const populated = await Message.findById(message._id).populate('senderId', SENDER_FIELDS);
+    res.json({ message: populated });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Legacy organization-channel endpoints, kept so older clients continue to work.
+router.get('/', async (req, res, next) => {
+  try {
+    const room = await ensureOrganizationRoom();
+    res.json({ messages: await loadMessages(room._id, req.query.after) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/', chatUpload.single('file'), async (req, res, next) => {
+  try {
+    const room = await ensureOrganizationRoom();
+    const message = await buildMessage(req, room._id);
+    res.status(201).json({ message });
+  } catch (error) {
+    discardUpload(req);
+    next(error);
+  }
+});
+
+export default router;

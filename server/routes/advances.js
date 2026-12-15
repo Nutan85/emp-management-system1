@@ -105,6 +105,9 @@ router.patch('/:id/status', requireManagerOrAdmin, async (req, res, next) => {
     }
     const advance = await AdvancePayment.findById(req.params.id);
     if (!advance) return res.status(404).json({ message: 'Advance request not found' });
+    if (advance.status !== 'Pending') {
+      return res.status(409).json({ message: 'This advance request is already finalized and cannot be changed' });
+    }
     await assertTeamEmployee(req.user, advance.employeeId);
     const reviewer = await User.findById(req.user.id).select('name role');
     advance.status = status;

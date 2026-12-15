@@ -18,6 +18,8 @@ import masterRoutes from "./routes/masters.js";
 import advanceRoutes from "./routes/advances.js";
 import payrollRoutes from "./routes/payroll.js";
 import dailyWorkRoutes from "./routes/dailyWork.js";
+import regularizationRoutes from "./routes/regularizations.js";
+import chatRoutes from "./routes/chat.js";
 
 process.env.JWT_SECRET ||= "kp-industries-dev-secret";
 
@@ -51,6 +53,8 @@ app.use("/api/masters", masterRoutes);
 app.use("/api/advances", advanceRoutes);
 app.use("/api/payroll", payrollRoutes);
 app.use("/api/daily-work", dailyWorkRoutes);
+app.use("/api/regularizations", regularizationRoutes);
+app.use("/api/chat", chatRoutes);
 
 const candidateDistPaths = [
   path.resolve(__dirname, "../client/dist"),
@@ -79,7 +83,18 @@ if (clientDistPath) {
 
 app.use((error, _req, res, _next) => {
   if (error?.code === "LIMIT_FILE_SIZE") {
-    return res.status(400).json({ message: "File exceeds the 5MB limit" });
+    return res.status(400).json({
+      message:
+        error.field === "file"
+          ? "Chat attachment exceeds the 25MB limit"
+          : "File exceeds the 5MB limit",
+    });
+  }
+  if (error?.message === "CHAT_INVALID_FILE_TYPE") {
+    return res.status(400).json({
+      message:
+        "Unsupported chat attachment. Share images, videos, audio or documents (PDF, DOC, DOCX, XLS, XLSX, TXT, CSV).",
+    });
   }
   if (error?.message === "INVALID_FILE_TYPE") {
     return res

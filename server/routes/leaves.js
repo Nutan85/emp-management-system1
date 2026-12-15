@@ -77,6 +77,9 @@ router.patch('/:id/status', requireManagerOrAdmin, async (req, res, next) => {
     }
     const leave = await Leave.findById(req.params.id);
     if (!leave) return res.status(404).json({ message: 'Leave request not found' });
+    if (leave.status !== 'Pending') {
+      return res.status(409).json({ message: 'This leave request is already finalized and cannot be changed' });
+    }
     await assertTeamRecord(req.user, leave);
     const admin = await User.findById(req.user.id);
     leave.status = status;

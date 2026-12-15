@@ -105,6 +105,9 @@ router.patch('/:id/status', requireManagerOrAdmin, async (req, res, next) => {
       'name employeeId designation department'
     );
     if (!expense) return res.status(404).json({ message: 'Expense claim not found' });
+    if (expense.status !== 'Pending') {
+      return res.status(409).json({ message: 'This expense claim is already finalized and cannot be changed' });
+    }
     await assertTeamRecord(req.user, expense);
     const admin = await User.findById(req.user.id);
     expense.status = status;

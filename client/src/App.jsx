@@ -28,6 +28,7 @@ import ManagerAttendance from "./pages/manager/Attendance";
 import ManagerTeam from "./pages/manager/Team";
 import EmployeeDetail from "./pages/EmployeeDetail";
 import RulesPage from "./pages/Rules";
+import ChatPage from "./pages/Chat";
 import { FirstLoginPasswordChange } from "./components/PasswordChange";
 import { homePath } from "./lib/format";
 
@@ -87,6 +88,7 @@ function AppRoutes() {
         <Route path="payroll" element={<AdminPayroll />} />
         <Route path="tasks" element={<AdminTasks />} />
         <Route path="daily-work" element={<AdminDailyWork />} />
+        <Route path="chat" element={<ChatPage />} />
         <Route path="manage/:type" element={<MasterPage />} />
       </Route>
       <Route
@@ -106,6 +108,7 @@ function AppRoutes() {
         <Route path="expenses" element={<EmployeeExpenses />} />
         <Route path="advance-payment" element={<EmployeeAdvancePayment />} />
         <Route path="payment" element={<EmployeePayment />} />
+        <Route path="chat" element={<ChatPage />} />
         <Route path="rules" element={<RulesPage />} />
       </Route>
       <Route
@@ -127,6 +130,7 @@ function AppRoutes() {
         <Route path="advances" element={<AdminAdvances />} />
         <Route path="payroll" element={<AdminPayroll />} />
         <Route path="reports" element={<AdminReports />} />
+        <Route path="chat" element={<ChatPage />} />
         <Route path="rules" element={<RulesPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -142,10 +142,14 @@ export default function AdminAdvances() {
                     {advance.remarkBy ? <p className="mt-1 text-xs text-slate-400">— {advance.remarkBy}</p> : null}
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex gap-2">
-                      <button type="button" className={btnGhost} onClick={() => open(advance, 'Approved')}>Approve</button>
-                      <button type="button" className={btnGhost} onClick={() => open(advance, 'Rejected')}>Reject</button>
-                    </div>
+                    {advance.status === 'Pending' ? (
+                      <div className="flex gap-2">
+                        <button type="button" className={btnGhost} onClick={() => open(advance, 'Approved')}>Approve</button>
+                        <button type="button" className={btnGhost} onClick={() => open(advance, 'Rejected')}>Reject</button>
+                      </div>
+                    ) : (
+                      <span className="text-xs font-medium text-slate-400">Finalized</span>
+                    )}
                   </td>
                 </tr>
               ))}

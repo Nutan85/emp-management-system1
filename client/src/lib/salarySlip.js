@@ -22,14 +22,37 @@ const day = (value) => {
   return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
-const generatedAt = () =>
-  new Date().toLocaleString('en-IN', {
+export const signatureTimestamp = (value = new Date()) => {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const formatted = date.toLocaleString('en-IN', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    hour12: true,
   });
+  return formatted.replace(/\b(am|pm)\b/i, (match) => match.toUpperCase());
+};
+
+export const employeeSignatureLine = (employee, separator = ' · ') =>
+  [
+    employee?.employeeId ? `ID ${employee.employeeId}` : '',
+    'Employee',
+    employee?.designation || '',
+  ]
+    .filter(Boolean)
+    .join(separator);
+
+// Blank signing area for the employee block: the slip is printed and signed
+// by hand, so no digital/script signature is rendered here.
+export function signatureInkHtml() {
+  return `<div class="sigblank">
+    <span class="siglabel">Employee signature · sign after print</span>
+    <i class="sigline"></i>
+  </div>`;
+}
 
 function slipRows(slip) {
   const components = [
@@ -81,6 +104,7 @@ export function buildSalarySlipHtml({ slip, employee }) {
   const loanBalance = Number(employee?.loan || 0);
   const net = Number(slip.netPay || 0);
   const words = amountInWords(net);
+  const signedAt = signatureTimestamp();
 
   const componentRows = components
     .map(([label, actual, earned, deduction, subtotal]) => {
@@ -135,8 +159,23 @@ export function buildSalarySlipHtml({ slip, employee }) {
   .summary .box span { display: block; font-size: 7px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; }
   .summary .box b { display: block; margin-top: 2px; font-size: 11px; color: #111827; }
   .words { margin-top: 9px; font-size: 8.5px; color: #334155; }
-  .sign { margin-top: 34px; display: flex; justify-content: space-between; font-size: 8px; color: #64748b; }
-  .sign div { width: 200px; border-top: 1px solid #94a3b8; padding-top: 5px; }
+  .sign { margin-top: 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; break-inside: avoid; page-break-inside: avoid; }
+  .stamp { display: flex; align-items: flex-start; gap: 9px; border: 1.5px solid rgba(22, 163, 74, 0.4); background: #f0fdf4; border-radius: 9px; padding: 10px 11px; color: #15803d; overflow: hidden; break-inside: avoid; page-break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .stamp .sig { flex: 0 0 auto; width: 31px; height: 31px; border-radius: 50%; background: #16a34a; color: #ffffff; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.16); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .stamp .sig svg { width: 19px; height: 19px; display: block; }
+  .stamp .kicker { font-size: 9.5px; font-weight: 800; letter-spacing: -0.01em; color: #15803d; }
+  .stamp .who { margin-top: 1.5px; font-size: 7.8px; font-weight: 600; color: #14532d; }
+  .stamp .meta { margin-top: 1px; font-size: 7px; color: #166534; }
+  .stamp .signed { margin-top: 2.5px; font-size: 6.8px; color: #15803d; }
+  .sigcard { border: 1px solid #cbd5e1; background: #ffffff; border-radius: 9px; padding: 9px 11px; overflow: hidden; break-inside: avoid; page-break-inside: avoid; }
+  .sigcard .kicker { font-size: 8px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #64748b; }
+  .sigcard .sigzone { margin-top: 4px; height: 38px; display: flex; align-items: stretch; }
+  .sigcard .sigblank { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 3px; }
+  .sigcard .siglabel { font-size: 6.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #94a3b8; }
+  .sigcard .sigline { display: block; width: 78%; border-bottom: 1.2px solid #334155; margin-top: 2px; }
+  .sigcard .who { margin-top: 5px; font-size: 9px; font-weight: 700; color: #111827; }
+  .sigcard .meta { margin-top: 1px; font-size: 7px; color: #475569; }
+  .sigcard .signed { margin-top: 1.5px; font-size: 6.6px; color: #64748b; }
   .foot { margin-top: 20px; padding-top: 8px; border-top: 1px dashed #cbd5e1; font-size: 7.5px; color: #94a3b8; }
 </style>
 </head>
@@ -151,7 +190,7 @@ export function buildSalarySlipHtml({ slip, employee }) {
       <div class="right">
         <strong>Salary Slip</strong>
         <b>${esc(slip.monthLabel || slip.month)}</b>
-        <div>Generated ${esc(generatedAt())}</div>
+        <div>Generated ${esc(signedAt)}</div>
       </div>
     </div>
 
@@ -186,8 +225,22 @@ export function buildSalarySlipHtml({ slip, employee }) {
       <p class="words">Amount in words: <b>${esc(words)}</b></p>
 
       <div class="sign">
-        <div>Employee signature</div>
-        <div>Authorised signatory · HR / Payroll</div>
+        <div class="sigcard">
+          <div class="kicker">Employee signature</div>
+          <div class="sigzone">${signatureInkHtml()}</div>
+          <div class="who">${esc(employee?.name || 'Employee')}</div>
+          <div class="meta">${esc(employeeSignatureLine(employee))}</div>
+          <div class="signed">Signed on ${esc(signedAt)}</div>
+        </div>
+        <div class="stamp">
+          <span class="sig"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg></span>
+          <div>
+            <div class="kicker">Signature valid</div>
+            <div class="who">Digitally signed by KP HR / Payroll</div>
+            <div class="meta">KP Industries • KP Technologies</div>
+            <div class="signed">Signed on ${esc(signedAt)}</div>
+          </div>
+        </div>
       </div>
 
       <div class="foot">KP Industries · KP Technologies Pvt. Ltd. · Payroll department · Computer-generated salary slip · ${esc(slip.month || '')}</div>
@@ -223,6 +276,11 @@ const PDF_H = 841.89;
 const pdfSafe = (value) =>
   String(value ?? '')
     .replace(/₹/g, 'Rs.')
+    .replace(/[·•]/g, '-')
+    .replace(/[–—]/g, '-')
+    .replace(/[’‘]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/…/g, '...')
     .replace(/[^\x20-\x7E]/g, '?');
 
 const pdfEscape = (value) =>
@@ -230,6 +288,16 @@ const pdfEscape = (value) =>
 
 function textWidth(value, size, bold) {
   return pdfSafe(value).length * size * (bold ? 0.55 : 0.5);
+}
+
+function fitText(value, maxWidth, size, bold) {
+  const raw = String(value ?? '');
+  if (textWidth(raw, size, bold) <= maxWidth) return raw;
+  let trimmed = raw;
+  while (trimmed.length > 1 && textWidth(`${trimmed}...`, size, bold) > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return `${trimmed}...`;
 }
 
 function createPdfPage() {
@@ -242,6 +310,19 @@ function createPdfPage() {
       `q ${color.join(' ')} RG ${width} w ${x1} ${PDF_H - top1} m ${x2} ${PDF_H - top2} l S Q`,
     );
   };
+  const circle = (cx, top, radius, [cr, cg, cb]) => {
+    const cy = PDF_H - top;
+    const k = 0.5522847498 * radius;
+    const f = (value) => Number(value.toFixed(2));
+    commands.push(
+      `q ${cr} ${cg} ${cb} rg ` +
+        `${f(cx + radius)} ${f(cy)} m ` +
+        `${f(cx + radius)} ${f(cy + k)} ${f(cx + k)} ${f(cy + radius)} ${f(cx)} ${f(cy + radius)} c ` +
+        `${f(cx - k)} ${f(cy + radius)} ${f(cx - radius)} ${f(cy + k)} ${f(cx - radius)} ${f(cy)} c ` +
+        `${f(cx - radius)} ${f(cy - k)} ${f(cx - k)} ${f(cy - radius)} ${f(cx)} ${f(cy - radius)} c ` +
+        `${f(cx + k)} ${f(cy - radius)} ${f(cx + radius)} ${f(cy - k)} ${f(cx + radius)} ${f(cy)} c h f Q`,
+    );
+  };
   const text = (x, top, value, options = {}) => {
     const { size = 9, bold = false, color = [0.07, 0.1, 0.15], align = 'left', width = 0 } = options;
     let drawX = x;
@@ -252,7 +333,7 @@ function createPdfPage() {
       `BT ${color.join(' ')} rg /${bold ? 'F2' : 'F1'} ${size} Tf ${drawX} ${baseline} Td (${pdfEscape(value)}) Tj ET`,
     );
   };
-  return { commands, fillRect, line, text };
+  return { commands, fillRect, line, circle, text };
 }
 
 function drawCell(page, x, top, width, height, label, value) {
@@ -303,12 +384,13 @@ function drawTable(page, x, top, width, columns, rows) {
   page.line(x, top + totalHeight, x + width, top + totalHeight);
 }
 
-function buildSalarySlipPdf({ slip, employee }) {
+export function buildSalarySlipPdf({ slip, employee }) {
   const page = createPdfPage();
   const { components, tiles } = slipRows(slip);
   const openingBalance = Number(slip.openingBalance ?? employee?.oldBalance ?? 0);
   const loanBalance = Number(employee?.loan || 0);
   const net = Number(slip.netPay || 0);
+  const signedAt = signatureTimestamp();
   const left = 40;
   const contentWidth = PDF_W - 80;
 
@@ -340,7 +422,7 @@ function buildSalarySlipPdf({ slip, employee }) {
     align: 'right',
     width: 160,
   });
-  page.text(PDF_W - 200, 49, `Generated ${generatedAt()}`, {
+  page.text(PDF_W - 200, 49, `Generated ${signedAt}`, {
     size: 6.2,
     color: [0.45, 0.51, 0.58],
     align: 'right',
@@ -418,13 +500,93 @@ function buildSalarySlipPdf({ slip, employee }) {
     color: [0.2, 0.25, 0.33],
   });
 
-  page.line(left, 720, left + 180, 720, [0.58, 0.64, 0.71]);
-  page.text(left, 725, 'Employee signature', { size: 7, color: [0.39, 0.45, 0.55] });
-  page.line(PDF_W - 220, 720, PDF_W - 40, 720, [0.58, 0.64, 0.71]);
-  page.text(PDF_W - 220, 725, 'Authorised signatory · HR / Payroll', {
-    size: 7,
-    color: [0.39, 0.45, 0.55],
-  });
+  // Employee block: blank signing space on a clean white card.
+  const slate = [0.78, 0.82, 0.88];
+  const stampTop = 690;
+  const stampHeight = 76;
+  const stampWidth = (contentWidth - 10) / 2;
+  const drawEmployeeSignatureStamp = () => {
+    const x = left;
+    page.fillRect(x, stampTop, stampWidth, stampHeight, [1, 1, 1]);
+    page.line(x, stampTop, x + stampWidth, stampTop, slate, 0.8);
+    page.line(x, stampTop + stampHeight, x + stampWidth, stampTop + stampHeight, slate, 0.8);
+    page.line(x, stampTop, x, stampTop + stampHeight, slate, 0.8);
+    page.line(x + stampWidth, stampTop, x + stampWidth, stampTop + stampHeight, slate, 0.8);
+
+    const innerX = x + 10;
+    const innerW = stampWidth - 20;
+    page.text(innerX, stampTop + 7, 'EMPLOYEE SIGNATURE', {
+      size: 5.4,
+      bold: true,
+      color: [0.39, 0.45, 0.55],
+    });
+
+    // Blank signing area: the slip is printed and signed by hand.
+    const inkTop = stampTop + 15;
+    const inkH = 30;
+    page.text(innerX, inkTop + 7, 'SIGN HERE AFTER PRINT', {
+      size: 5,
+      bold: true,
+      color: [0.58, 0.65, 0.73],
+    });
+    const lineTop = inkTop + inkH - 7;
+    page.line(innerX + innerW * 0.06, lineTop, innerX + innerW * 0.82, lineTop, [0.1, 0.12, 0.2], 0.9);
+
+    page.text(innerX, stampTop + 50, fitText(employee?.name || 'Employee', innerW, 8, true), {
+      size: 8,
+      bold: true,
+    });
+    page.text(innerX, stampTop + 61, fitText(employeeSignatureLine(employee, ' | '), innerW, 6, false), {
+      size: 6,
+      color: [0.3, 0.36, 0.44],
+    });
+    page.text(innerX, stampTop + 70, fitText(`Signed on ${signedAt}`, innerW, 5.6, false), {
+      size: 5.6,
+      color: [0.4, 0.45, 0.55],
+    });
+  };
+  drawEmployeeSignatureStamp();
+
+  // KP HR / Payroll digital signature (unchanged green verified stamp).
+  const green = [0.082, 0.502, 0.239];
+  const greenDark = [0.078, 0.325, 0.176];
+  const greenFill = [0.086, 0.639, 0.29];
+  const drawSignatureStamp = (x, nameLine, metaLine) => {
+    page.fillRect(x, stampTop, stampWidth, stampHeight, [0.94, 0.988, 0.956]);
+    page.line(x, stampTop, x + stampWidth, stampTop, green, 1);
+    page.line(x, stampTop + stampHeight, x + stampWidth, stampTop + stampHeight, green, 1);
+    page.line(x, stampTop, x, stampTop + stampHeight, green, 1);
+    page.line(x + stampWidth, stampTop, x + stampWidth, stampTop + stampHeight, green, 1);
+
+    const badgeCx = x + 22;
+    const badgeTop = stampTop + 24;
+    page.circle(badgeCx, badgeTop, 14, [0.86, 0.95, 0.88]);
+    page.circle(badgeCx, badgeTop, 11.5, greenFill);
+    page.line(badgeCx - 5, badgeTop + 0.5, badgeCx - 1.5, badgeTop + 4.2, [1, 1, 1], 2);
+    page.line(badgeCx - 1.5, badgeTop + 4.2, badgeCx + 5.5, badgeTop - 5.2, [1, 1, 1], 2);
+
+    const textX = x + 43;
+    const textMaxWidth = stampWidth - 51;
+    page.text(textX, stampTop + 8, 'Signature valid', { size: 9.2, bold: true, color: green });
+    page.text(textX, stampTop + 22, fitText(nameLine, textMaxWidth, 7.3, true), {
+      size: 7.3,
+      bold: true,
+      color: greenDark,
+    });
+    page.text(textX, stampTop + 35, fitText(metaLine, textMaxWidth, 6.2, false), {
+      size: 6.2,
+      color: [0.086, 0.396, 0.204],
+    });
+    page.text(textX, stampTop + 48, fitText(`Signed on ${signedAt}`, textMaxWidth, 5.8, false), {
+      size: 5.8,
+      color: green,
+    });
+  };
+  drawSignatureStamp(
+    PDF_W - 40 - stampWidth,
+    'Digitally signed by KP HR / Payroll',
+    'KP Industries | KP Technologies',
+  );
 
   page.line(left, 795, PDF_W - 40, 795, [0.8, 0.84, 0.89]);
   page.text(left, 802, 'KP Industries · KP Technologies Pvt. Ltd. · Payroll department · Computer-generated salary slip', {

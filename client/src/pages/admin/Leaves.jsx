@@ -110,10 +110,14 @@ export default function AdminLeaves() {
                     {leave.remarkBy ? <p className="mt-1 text-xs text-slate-400">— {leave.remarkBy}</p> : null}
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex gap-2">
-                      <button type="button" className={btnGhost} onClick={() => open(leave, 'Approved')}>Approve</button>
-                      <button type="button" className={btnGhost} onClick={() => open(leave, 'Rejected')}>Reject</button>
-                    </div>
+                    {leave.status === 'Pending' ? (
+                      <div className="flex gap-2">
+                        <button type="button" className={btnGhost} onClick={() => open(leave, 'Approved')}>Approve</button>
+                        <button type="button" className={btnGhost} onClick={() => open(leave, 'Rejected')}>Reject</button>
+                      </div>
+                    ) : (
+                      <span className="text-xs font-medium text-slate-400">Finalized</span>
+                    )}
                   </td>
                 </tr>
               ))}

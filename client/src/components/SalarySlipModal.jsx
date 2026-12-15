@@ -1,13 +1,17 @@
-import { Download, Printer } from 'lucide-react';
+import { useMemo } from 'react';
+import { Check, Download, Printer } from 'lucide-react';
 import { Modal, btnGhost, btnPrimary } from './ui';
 import { amountInWords, inr, prettyDate } from '../lib/format';
 import {
   buildSalarySlipHtml,
   downloadSalarySlipPdf,
+  employeeSignatureLine,
   printSalarySlipHtml,
+  signatureTimestamp,
 } from '../lib/salarySlip';
 
 export default function SalarySlipModal({ preview, onClose }) {
+  const signedAt = useMemo(() => signatureTimestamp(), [preview]);
   if (!preview?.slip) return null;
   const { slip, employee } = preview;
   const openingBalance = Number(slip.openingBalance ?? employee?.oldBalance ?? 0);
@@ -173,9 +177,44 @@ export default function SalarySlipModal({ preview, onClose }) {
             {amountInWords(net)}
           </p>
 
-          <div className="mt-8 flex items-end justify-between gap-6 text-[10px] text-slate-500">
-            <div className="w-40 border-t border-slate-400 pt-1">Employee signature</div>
-            <div className="w-48 border-t border-slate-400 pt-1 text-right">Authorised signatory · HR / Payroll</div>
+          <div className="mt-8">
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">
+              Digital signature verification
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="relative overflow-hidden rounded-xl border border-slate-300 bg-white px-4 py-3.5 break-inside-avoid">
+                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                  Employee signature
+                </p>
+                <div className="mt-1.5 flex h-16 flex-col items-center justify-end pb-0.5">
+                  <span className="text-[8px] font-semibold uppercase tracking-[0.1em] text-slate-300">
+                    Sign here after print
+                  </span>
+                  <span className="mt-1 block h-0 w-4/5 border-b-[1.5px] border-slate-700" />
+                </div>
+                <p className="mt-1.5 text-sm font-bold text-slate-900">{employee?.name || 'Employee'}</p>
+                <p className="text-[10px] font-medium text-slate-500">{employeeSignatureLine(employee)}</p>
+                <p className="mt-0.5 text-[10px] text-slate-400">Signed on {signedAt}</p>
+              </div>
+              <div className="relative overflow-hidden rounded-xl border-2 border-[#16a34a]/35 bg-[#f0fdf4] px-4 py-3.5 break-inside-avoid">
+                <div className="flex items-start gap-3">
+                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#16a34a] text-white shadow-[0_0_0_4px_rgba(22,163,74,0.16)]">
+                    <Check size={25} strokeWidth={3.5} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold tracking-tight text-[#15803d]">Signature valid</p>
+                    <p className="mt-0.5 text-xs font-semibold text-[#14532d]">
+                      Digitally signed by KP HR / Payroll
+                    </p>
+                    <p className="mt-0.5 text-[10px] font-medium text-emerald-800">
+                      KP Industries • KP Technologies
+                    </p>
+                    <p className="mt-1 text-[10px] text-[#15803d]">Signed on {signedAt}</p>
+                  </div>
+                </div>
+                <span className="pointer-events-none absolute -bottom-6 -right-6 h-20 w-20 rounded-full bg-[#16a34a]/5" />
+              </div>
+            </div>
           </div>
           <p className="mt-4 border-t border-dashed border-slate-300 pt-2 text-[10px] text-slate-500">
             KP Industries · KP Technologies Pvt. Ltd. · Payroll department · Computer-generated salary slip

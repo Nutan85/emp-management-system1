@@ -11,6 +11,7 @@ import {
   ListTodo,
   LogOut,
   Menu,
+  MessageCircle,
   Receipt,
   ScrollText,
   Users,
@@ -31,6 +32,7 @@ const LINKS = [
   { to: '/manager/advances', label: 'Advance Requests', icon: Banknote },
   { to: '/manager/payroll', label: 'Payroll', icon: Wallet },
   { to: '/manager/reports', label: 'Report Section', icon: FileBarChart },
+  { to: '/manager/chat', label: 'Chat', icon: MessageCircle },
   { to: '/manager/rules', label: 'Rules & Policies', icon: ScrollText },
 ];
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Banknote, CalendarCheck, ChevronRight, ClipboardList, FileText, LayoutDashboard, ListTodo, LogOut, Menu, Receipt, ScrollText, Wallet } from 'lucide-react';
+import { Banknote, CalendarCheck, ChevronRight, ClipboardList, FileText, LayoutDashboard, ListTodo, LogOut, Menu, MessageCircle, Receipt, ScrollText, Wallet } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import EmployeeProfileDrawer from './EmployeeProfileDrawer';
 import { Avatar } from './ui';
@@ -14,6 +14,7 @@ const LINKS = [
   { to: '/employee/expenses', label: 'Expenses', icon: Receipt },
   { to: '/employee/advance-payment', label: 'Advance Payment', icon: Banknote },
   { to: '/employee/payment', label: 'Payment', icon: Wallet },
+  { to: '/employee/chat', label: 'Chat', icon: MessageCircle },
   { to: '/employee/rules', label: 'Rules & Policies', icon: ScrollText },
 ];
 

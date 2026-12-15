@@ -12,6 +12,7 @@ import {
   ListTodo,
   LogOut,
   Menu,
+  MessageCircle,
   Receipt,
   Search,
   Users,
@@ -32,6 +33,7 @@ const LINKS = [
   { to: '/admin/payroll', label: 'Payroll', icon: Wallet },
   { to: '/admin/tasks', label: 'Task Management', icon: ListTodo },
   { to: '/admin/daily-work', label: 'Daily Work', icon: FileText },
+  { to: '/admin/chat', label: 'Chat', icon: MessageCircle },
 ];
 
 function SideNav({ onNavigate }) {

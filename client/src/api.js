@@ -16,6 +16,7 @@ export async function api(path, { method = "GET", body, formData } = {}) {
   }
 
   const baseUrl = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+  console.log("API BASE URL:", import.meta.env.VITE_API_URL);
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const apiPath = normalizedPath.startsWith("/api")
     ? normalizedPath

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { Alert, Avatar, Badge, Modal, PageHeader, Spinner, btnGhost, btnPrimary, inputClass, labelClass } from '../../components/ui';
+import RegularizationPanel from '../../components/RegularizationPanel';
 import { prettyDate, todayInput } from '../../lib/format';
 
 const STATS = [
@@ -23,6 +24,7 @@ export default function AdminAttendance() {
   const [text, setText] = useState('');
   const [shot, setShot] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [view, setView] = useState('register');
 
   async function load(nextDate = date, nextManagerId = managerId) {
     setError('');
@@ -96,7 +98,28 @@ export default function AdminAttendance() {
         }
       />
       <Alert>{error}</Alert>
-      {!data ? (
+
+      <div className="mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+        {[
+          ['register', 'Attendance register'],
+          ['regularization', 'Regularization requests'],
+        ].map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setView(value)}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              view === value ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'regularization' ? (
+        <RegularizationPanel admin />
+      ) : !data ? (
         <Spinner />
       ) : (
         <>
