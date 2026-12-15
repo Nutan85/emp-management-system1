@@ -3,7 +3,9 @@ import path from 'path';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
 
-const uploadDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'uploads');
+const uploadDir =
+  process.env.UPLOAD_DIR ||
+  path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
 
 const storage = multer.diskStorage({
