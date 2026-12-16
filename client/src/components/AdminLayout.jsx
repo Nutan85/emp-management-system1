@@ -3,9 +3,9 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Banknote,
   CalendarCheck,
-  ChevronDown,
   ClipboardList,
   FileBarChart,
+  FileSpreadsheet,
   FileText,
   KeyRound,
   LayoutDashboard,
@@ -15,12 +15,12 @@ import {
   MessageCircle,
   Receipt,
   Search,
+  Settings,
   Users,
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import PasswordChangeModal from './PasswordChange';
-import { MASTER_LINKS } from '../lib/format';
 
 const LINKS = [
   { to: '/admin', label: 'DashBoard', icon: LayoutDashboard, end: true },
@@ -34,17 +34,11 @@ const LINKS = [
   { to: '/admin/tasks', label: 'Task Management', icon: ListTodo },
   { to: '/admin/daily-work', label: 'Daily Work', icon: FileText },
   { to: '/admin/chat', label: 'Chat', icon: MessageCircle },
+  { to: '/admin/salary-template', label: 'Salary Template', icon: FileSpreadsheet },
+  { to: '/admin/settings', label: 'Settings', icon: Settings },
 ];
 
 function SideNav({ onNavigate }) {
-  const location = useLocation();
-  const manageActive = location.pathname.startsWith('/admin/manage');
-  const [manageOpen, setManageOpen] = useState(manageActive);
-
-  useEffect(() => {
-    if (manageActive) setManageOpen(true);
-  }, [manageActive]);
-
   const itemClass = ({ isActive }) =>
     `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
       isActive ? 'bg-white/10 text-white shadow-inner' : 'text-slate-400 hover:bg-white/5 hover:text-white'
@@ -67,32 +61,6 @@ function SideNav({ onNavigate }) {
             <span>{link.label}</span>
           </NavLink>
         ))}
-        <button
-          type="button"
-          onClick={() => setManageOpen((open) => !open)}
-          className={`mt-3 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium ${
-            manageActive ? 'bg-white/10 text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white'
-          }`}
-        >
-          <ChevronDown size={18} className={`transition ${manageOpen ? 'rotate-0' : '-rotate-90'}`} />
-          Manage
-        </button>
-        {manageOpen && (
-          <div className="ml-4 space-y-0.5 border-l border-white/10 pl-3">
-            {MASTER_LINKS.map(([type, label]) => (
-              <NavLink
-                key={type}
-                to={`/admin/manage/${type}`}
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  `block rounded-lg px-3 py-2 text-sm ${isActive ? 'bg-teal-500/15 text-teal-200' : 'text-slate-400 hover:text-white'}`
-                }
-              >
-                {label}
-              </NavLink>
-            ))}
-          </div>
-        )}
       </nav>
       <div className="border-t border-white/10 px-5 py-4 text-xs text-slate-500">Enterprise EMS · Payroll & attendance</div>
     </div>

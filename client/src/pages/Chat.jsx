@@ -5,6 +5,7 @@ import {
   Camera,
   Check,
   ChevronLeft,
+  ChevronUp,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -12,12 +13,15 @@ import {
   Image as ImageIcon,
   Link2,
   MapPin,
+  Maximize,
   Megaphone,
   MessageCircle,
   Mic,
+  Minimize2,
   Music,
   Paperclip,
   Plus,
+  ScreenShare,
   Search,
   Send,
   Settings,
@@ -428,12 +432,21 @@ export default function ChatPage() {
   const [roomSearch, setRoomSearch] = useState('');
   const [votingId, setVotingId] = useState('');
   const [mobileList, setMobileList] = useState(false);
+  const [shareStream, setShareStream] = useState(null);
+  const [shareMinimized, setShareMinimized] = useState(false);
+  const [shareError, setShareError] = useState('');
 
   const menuRef = useRef(null);
   const docInputRef = useRef(null);
   const mediaInputRef = useRef(null);
   const messagesBoxRef = useRef(null);
   const prevCountRef = useRef(0);
+  const shareVideoRef = useRef(null);
+  const shareStageRef = useRef(null);
+  const shareStreamRef = useRef(null);
+  const activeIdRef = useRef('');
+
+  activeIdRef.current = activeId;
 
   const loadUsers = useCallback(async () => {
     try {
@@ -663,6 +676,68 @@ export default function ChatPage() {
     loadRooms({ silent: true });
     return data.message;
   }
+
+  function postShareNotice(text) {
+    const roomId = activeIdRef.current;
+    if (!roomId) return;
+    api(`/chat/rooms/${roomId}/messages`, { method: 'POST', body: { type: 'notice', text } })
+      .then((data) => {
+        setMessages((prev) => mergeMessages(prev, [data.message]));
+        loadRooms({ silent: true });
+      })
+      .catch(() => {});
+  }
+
+  function stopShare(notify = true) {
+    const stream = shareStreamRef.current;
+    shareStreamRef.current = null;
+    setShareStream(null);
+    setShareMinimized(false);
+    stream?.getTracks().forEach((track) => track.stop());
+    if (notify) postShareNotice('🖥️ Stopped screen sharing');
+  }
+
+  async function startShare() {
+    setShareError('');
+    if (shareStreamRef.current) return;
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setShareError('Screen sharing is not supported in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      shareStreamRef.current = stream;
+      setShareStream(stream);
+      setShareMinimized(false);
+      const [videoTrack] = stream.getVideoTracks();
+      videoTrack?.addEventListener('ended', () => stopShare(true));
+      postShareNotice('🖥️ Started screen sharing in this channel');
+    } catch (err) {
+      if (err?.name === 'NotAllowedError') {
+        setShareError('Screen sharing permission was denied. Please allow screen capture and try again.');
+      } else {
+        setShareError(err?.message || 'Could not start screen sharing.');
+      }
+    }
+  }
+
+  function toggleShareFullscreen() {
+    const stage = shareStageRef.current;
+    if (!stage) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      stage.requestFullscreen?.().catch(() => setShareError('Fullscreen is not available here.'));
+    }
+  }
+
+  useEffect(() => {
+    if (shareVideoRef.current && shareStream) {
+      shareVideoRef.current.srcObject = shareStream;
+    }
+  }, [shareStream, shareMinimized]);
+
+  useEffect(() => () => stopShare(false), []);
 
   async function sendStructured(payload) {
     if (!activeId) throw new Error('Choose a conversation first');
@@ -1019,6 +1094,19 @@ export default function ChatPage() {
                     <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 sm:inline-flex">
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Live · auto-refresh
                     </span>
+                    <button
+                      type="button"
+                      onClick={shareStream ? () => stopShare(true) : startShare}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                        shareStream
+                          ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                      title={shareStream ? 'Stop screen sharing' : 'Share your screen with this chat'}
+                    >
+                      <ScreenShare size={14} />
+                      <span className="hidden sm:inline">{shareStream ? 'Stop sharing' : 'Share Screen'}</span>
+                    </button>
                     {activeRoom.type === 'group' && (
                       <button
                         type="button"
@@ -1031,6 +1119,84 @@ export default function ChatPage() {
                     )}
                   </div>
                 </header>
+
+                {shareStream && (
+                  <div ref={shareStageRef} className="border-b border-slate-800 bg-slate-900">
+                    {shareError && (
+                      <div className="px-3 pt-2">
+                        <Alert>{shareError}</Alert>
+                      </div>
+                    )}
+                    {shareMinimized ? (
+                      <button
+                        type="button"
+                        onClick={() => setShareMinimized(false)}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800"
+                      >
+                        <span className="relative flex h-2 w-2">
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+                          <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
+                        </span>
+                        <ScreenShare size={14} className="text-teal-300" />
+                        <span className="truncate">
+                          {user?.name || 'You'} is sharing their screen — click to expand
+                        </span>
+                        <ChevronUp size={14} className="ml-auto shrink-0 text-slate-400" />
+                      </button>
+                    ) : (
+                      <div className="p-3">
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="relative flex h-2.5 w-2.5 shrink-0">
+                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+                              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
+                            </span>
+                            <p className="truncate text-xs font-semibold text-white">
+                              Live screen share · {user?.name || 'You'} presenting
+                            </p>
+                            <span className="hidden rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-slate-300 sm:inline">
+                              {roomTitle(activeRoom)}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={toggleShareFullscreen}
+                              className="grid h-7 w-7 place-items-center rounded-lg text-slate-300 hover:bg-white/10"
+                              title="Toggle fullscreen"
+                              aria-label="Toggle fullscreen"
+                            >
+                              <Maximize size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShareMinimized(true)}
+                              className="grid h-7 w-7 place-items-center rounded-lg text-slate-300 hover:bg-white/10"
+                              title="Minimize stage"
+                              aria-label="Minimize stage"
+                            >
+                              <Minimize2 size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => stopShare(true)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                            >
+                              <ScreenShare size={13} /> Stop Sharing
+                            </button>
+                          </div>
+                        </div>
+                        <video
+                          ref={shareVideoRef}
+                          autoPlay
+                          playsInline
+                          muted
+                          className="max-h-72 w-full rounded-xl bg-black object-contain"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div
                   ref={messagesBoxRef}
@@ -1076,6 +1242,26 @@ export default function ChatPage() {
                       const showDay = key !== lastDayKey;
                       lastDayKey = key;
                       const isSticker = message.type === 'sticker';
+                      const isNotice = message.type === 'notice';
+                      if (isNotice) {
+                        return (
+                          <Fragment key={message._id}>
+                            {showDay && (
+                              <div className="flex justify-center py-1">
+                                <span className="rounded-full bg-white/90 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 shadow-sm">
+                                  {dayLabel(message.createdAt)}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex justify-center">
+                              <span className="inline-flex max-w-[90%] items-center gap-1.5 rounded-full bg-teal-50 px-3 py-1.5 text-[11px] font-medium text-teal-800 ring-1 ring-teal-600/15">
+                                <ScreenShare size={12} className="shrink-0 text-teal-600" />
+                                <span className="truncate">{message.text}</span>
+                              </span>
+                            </div>
+                          </Fragment>
+                        );
+                      }
                       return (
                         <Fragment key={message._id}>
                           {showDay && (

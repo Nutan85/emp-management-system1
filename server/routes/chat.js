@@ -56,6 +56,8 @@ function messagePreview(message) {
       return `Event: ${message.event?.title || ''}`;
     case 'sticker':
       return `${message.sticker || ''} Sticker`.trim();
+    case 'notice':
+      return text;
     default:
       return text;
   }
@@ -221,6 +223,11 @@ async function buildMessage(req, roomId) {
     payload.text = text;
   } else if (FILE_TYPES.includes(requestedType)) {
     throw httpError(400, 'Attach a file to send this message');
+  } else if (requestedType === 'notice') {
+    const notice = cleanText(req.body.text, 300);
+    if (!notice) throw httpError(400, 'Notice text is required');
+    payload.type = 'notice';
+    payload.text = notice;
   } else if (requestedType === 'sticker') {
     const sticker = cleanText(req.body.sticker || text, 32);
     if (!sticker) throw httpError(400, 'Pick a sticker to send');

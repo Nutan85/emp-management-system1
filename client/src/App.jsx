@@ -15,6 +15,7 @@ import AdminAdvances from "./pages/admin/Advances";
 import AdminPayroll from "./pages/admin/Payroll";
 import AdminDailyWork from "./pages/admin/DailyWork";
 import MasterPage from "./pages/admin/Master";
+import AdminSettings from "./pages/admin/Settings";
 import EmployeeHome from "./pages/employee/Home";
 import EmployeeAttendance from "./pages/employee/Attendance";
 import EmployeeTasks from "./pages/employee/Tasks";
@@ -89,7 +90,10 @@ function AppRoutes() {
         <Route path="tasks" element={<AdminTasks />} />
         <Route path="daily-work" element={<AdminDailyWork />} />
         <Route path="chat" element={<ChatPage />} />
-        <Route path="manage/:type" element={<MasterPage />} />
+        <Route path="salary-template" element={<MasterPage type="salary-template" />} />
+        <Route path="settings" element={<AdminSettings />} />
+        <Route path="manage/salary-template" element={<Navigate to="/admin/salary-template" replace />} />
+        <Route path="manage/:type" element={<Navigate to="/admin/settings" replace />} />
       </Route>
       <Route
         path="/employee"

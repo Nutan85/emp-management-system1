@@ -62,6 +62,7 @@ export const MESSAGE_TYPES = [
   'poll',
   'event',
   'sticker',
+  'notice',
 ];
 
 const messageSchema = new mongoose.Schema(

@@ -1,4 +1,5 @@
-import { X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, X } from 'lucide-react';
 
 export const inputClass =
   'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition focus:border-teal-600 focus:ring-4 focus:ring-teal-600/10';
@@ -86,16 +87,18 @@ export function Modal({ title, onClose, children, wide }) {
   );
 }
 
-export function StatCard({ label, value, hint, icon: Icon, accent = 'text-teal-700 bg-teal-50', onClick, active = false }) {
-  const Tag = onClick ? 'button' : 'div';
+export function StatCard({ label, value, hint, icon: Icon, accent = 'text-teal-700 bg-teal-50', onClick, to, active = false }) {
+  const interactive = Boolean(to || onClick);
+  const Tag = to ? Link : onClick ? 'button' : 'div';
   return (
     <Tag
-      type={onClick ? 'button' : undefined}
+      to={to}
+      type={!to && onClick ? 'button' : undefined}
       onClick={onClick}
-      aria-pressed={onClick ? active : undefined}
-      className={`rounded-2xl border bg-white p-5 text-left shadow-sm ${
+      aria-pressed={interactive ? active : undefined}
+      className={`relative rounded-2xl border bg-white p-5 text-left shadow-sm transition ${
         active ? 'border-teal-500 ring-2 ring-teal-500/15' : 'border-slate-200/80'
-      } ${onClick ? 'transition hover:border-teal-300 hover:shadow-md' : ''}`}
+      } ${interactive ? 'group cursor-pointer hover:shadow-md hover:border-emerald-500/40' : ''}`}
     >
       <div className="flex items-start justify-between gap-3">
         <div>
@@ -109,6 +112,9 @@ export function StatCard({ label, value, hint, icon: Icon, accent = 'text-teal-7
           </div>
         )}
       </div>
+      {interactive && (
+        <ArrowUpRight size={14} className="absolute bottom-4 right-4 text-slate-300 transition group-hover:text-teal-600" />
+      )}
     </Tag>
   );
 }

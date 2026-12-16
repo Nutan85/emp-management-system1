@@ -8,8 +8,9 @@ import { MASTER_LINKS, currentMonthInput, inr, prettyDate, prettyMonth } from '.
 const EMPTY = { name: '', code: '', category: '', description: '', effectiveDate: '', isActive: true };
 const RULE_CATEGORIES = ['Attendance', 'Leave', 'Payroll', 'General'];
 
-export default function MasterPage() {
-  const { type } = useParams();
+export default function MasterPage({ type: typeProp }) {
+  const params = useParams();
+  const type = typeProp || params.type;
   const title = MASTER_LINKS.find(([key]) => key === type)?.[1] || 'Master';
   const [records, setRecords] = useState(null);
   const [form, setForm] = useState(EMPTY);

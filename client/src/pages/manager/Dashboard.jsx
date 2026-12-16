@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { ArrowUpRight } from 'lucide-react';
 import { api } from '../../api';
 import { Avatar, Badge, PageHeader, Spinner } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
@@ -42,10 +43,15 @@ export default function ManagerDashboard() {
 
       <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
         {STATS.map(([key, label]) => (
-          <div key={key} className="rounded-2xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
+          <Link
+            key={key}
+            to="/manager/attendance"
+            className="group relative cursor-pointer rounded-2xl border border-slate-200 bg-white px-4 py-4 shadow-sm transition hover:border-emerald-500/40 hover:shadow-md"
+          >
             <p className="text-xs font-medium uppercase tracking-wide text-slate-400">{label}</p>
             <p className="mt-1 text-2xl font-semibold">{data.stats[key]}</p>
-          </div>
+            <ArrowUpRight size={13} className="absolute bottom-3 right-3 text-slate-300 transition group-hover:text-teal-600" />
+          </Link>
         ))}
       </div>
 
@@ -66,10 +72,12 @@ export default function ManagerDashboard() {
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <Link to="/manager/tasks" className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-500/40 hover:shadow-md">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold text-slate-900">Tasks</h2>
-            <Link to="/manager/tasks" className="text-sm font-semibold text-teal-700">Open</Link>
+            <span className="flex items-center gap-1 text-sm font-semibold text-teal-700">
+              Open <ArrowUpRight size={14} className="transition group-hover:text-teal-600" />
+            </span>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
             <p className="text-slate-500">Total <span className="font-semibold text-slate-900">{data.taskSummary.total}</span></p>
@@ -86,14 +94,14 @@ export default function ManagerDashboard() {
             ))}
             {data.recentTasks.length === 0 && <li className="text-slate-400">No tasks assigned yet.</li>}
           </ul>
-        </section>
+        </Link>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <Link to="/manager/leaves" className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-500/40 hover:shadow-md">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold text-slate-900">Leave requests</h2>
-            <Link to="/manager/leaves" className="text-sm font-semibold text-teal-700">
-              {data.approvals.leaves} pending
-            </Link>
+            <span className="flex items-center gap-1 text-sm font-semibold text-teal-700">
+              {data.approvals.leaves} pending <ArrowUpRight size={14} className="transition group-hover:text-teal-600" />
+            </span>
           </div>
           <ul className="mt-3 space-y-2 text-sm">
             {data.pendingLeaves.map((leave) => (
@@ -106,14 +114,14 @@ export default function ManagerDashboard() {
             ))}
             {data.pendingLeaves.length === 0 && <li className="text-slate-400">Nothing awaiting review.</li>}
           </ul>
-        </section>
+        </Link>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <Link to="/manager/expenses" className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-500/40 hover:shadow-md">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold text-slate-900">Expense claims</h2>
-            <Link to="/manager/expenses" className="text-sm font-semibold text-teal-700">
-              {data.approvals.expenses} pending
-            </Link>
+            <span className="flex items-center gap-1 text-sm font-semibold text-teal-700">
+              {data.approvals.expenses} pending <ArrowUpRight size={14} className="transition group-hover:text-teal-600" />
+            </span>
           </div>
           <ul className="mt-3 space-y-2 text-sm">
             {data.pendingExpenses.map((expense) => (
@@ -124,13 +132,18 @@ export default function ManagerDashboard() {
             ))}
             {data.pendingExpenses.length === 0 && <li className="text-slate-400">Nothing awaiting review.</li>}
           </ul>
-        </section>
+        </Link>
       </div>
 
-      <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <Link
+        to="/manager/attendance"
+        className="group mt-4 block cursor-pointer overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:border-emerald-500/40 hover:shadow-md"
+      >
         <div className="flex items-center justify-between px-5 py-4">
           <h2 className="font-semibold">Today</h2>
-          <Link to="/manager/attendance" className="text-sm font-semibold text-teal-700">Full register</Link>
+          <span className="flex items-center gap-1.5 text-sm font-semibold text-teal-700">
+            Full register <ArrowUpRight size={14} className="transition group-hover:text-teal-600" />
+          </span>
         </div>
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
@@ -165,7 +178,7 @@ export default function ManagerDashboard() {
             </tbody>
           </table>
         </div>
-      </div>
+      </Link>
     </div>
   );
 }
