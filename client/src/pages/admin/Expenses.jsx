@@ -21,6 +21,8 @@ export default function AdminExpenses() {
 
   useEffect(() => {
     load();
+    const timer = setInterval(() => load().catch(() => {}), 5000);
+    return () => clearInterval(timer);
   }, []);
 
   function open(expense, status) {

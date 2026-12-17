@@ -22,6 +22,8 @@ export default function AdminLeaves() {
 
   useEffect(() => {
     load();
+    const timer = setInterval(() => load().catch(() => {}), 5000);
+    return () => clearInterval(timer);
   }, []);
 
   function open(leave, status) {

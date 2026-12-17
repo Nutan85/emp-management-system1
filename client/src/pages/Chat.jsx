@@ -435,6 +435,8 @@ export default function ChatPage() {
   const [shareStream, setShareStream] = useState(null);
   const [shareMinimized, setShareMinimized] = useState(false);
   const [shareError, setShareError] = useState('');
+  const [shareRequest, setShareRequest] = useState(null);
+  const [pendingShares, setPendingShares] = useState([]);
 
   const menuRef = useRef(null);
   const docInputRef = useRef(null);
@@ -444,9 +446,15 @@ export default function ChatPage() {
   const shareVideoRef = useRef(null);
   const shareStageRef = useRef(null);
   const shareStreamRef = useRef(null);
+  const shareRequestRef = useRef(null);
   const activeIdRef = useRef('');
 
   activeIdRef.current = activeId;
+
+  function setShareRequestSync(request) {
+    shareRequestRef.current = request;
+    setShareRequest(request);
+  }
 
   const loadUsers = useCallback(async () => {
     try {
@@ -688,16 +696,25 @@ export default function ChatPage() {
       .catch(() => {});
   }
 
+  function closeShareRequest() {
+    const request = shareRequestRef.current;
+    if (request?._id) {
+      api(`/chat/screen-share/${request._id}/stop`, { method: 'POST' }).catch(() => {});
+    }
+    setShareRequestSync(null);
+  }
+
   function stopShare(notify = true) {
     const stream = shareStreamRef.current;
     shareStreamRef.current = null;
     setShareStream(null);
     setShareMinimized(false);
     stream?.getTracks().forEach((track) => track.stop());
+    closeShareRequest();
     if (notify) postShareNotice('🖥️ Stopped screen sharing');
   }
 
-  async function startShare() {
+  async function captureAndShare() {
     setShareError('');
     if (shareStreamRef.current) return;
     if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -711,6 +728,12 @@ export default function ChatPage() {
       setShareMinimized(false);
       const [videoTrack] = stream.getVideoTracks();
       videoTrack?.addEventListener('ended', () => stopShare(true));
+      const request = shareRequestRef.current;
+      if (request?._id && request.status === 'approved') {
+        api(`/chat/screen-share/${request._id}/activate`, { method: 'POST' })
+          .then((data) => setShareRequestSync(data.request))
+          .catch(() => {});
+      }
       postShareNotice('🖥️ Started screen sharing in this channel');
     } catch (err) {
       if (err?.name === 'NotAllowedError') {
@@ -720,6 +743,107 @@ export default function ChatPage() {
       }
     }
   }
+
+  async function requestShare() {
+    setShareError('');
+    const open = shareRequestRef.current;
+    if (open && ['pending', 'approved', 'active'].includes(open.status)) {
+      if ((open.status === 'approved' || open.status === 'active') && !shareStreamRef.current) {
+        captureAndShare();
+      }
+      return;
+    }
+    try {
+      const data = await api('/chat/screen-share', {
+        method: 'POST',
+        body: { roomId: activeId || undefined },
+      });
+      setShareRequestSync(data.request);
+      if (data.request.status === 'approved' || data.request.status === 'active') {
+        captureAndShare();
+      } else {
+        postShareNotice(`🖥️ ${user?.name || 'A teammate'} requested screen sharing — awaiting admin approval`);
+      }
+    } catch (err) {
+      setShareError(err.message || 'Could not send screen share request.');
+    }
+  }
+
+  function handleShareClick() {
+    if (shareStreamRef.current) {
+      stopShare(true);
+      return;
+    }
+    if (user?.role === 'admin') {
+      captureAndShare();
+    } else {
+      requestShare();
+    }
+  }
+
+  async function decideShare(requestId, decision) {
+    try {
+      await api(`/chat/screen-share/${requestId}/${decision}`, { method: 'POST' });
+      loadPendingShares();
+    } catch (err) {
+      setShareError(err.message);
+    }
+  }
+
+  async function revokeShare(requestId) {
+    try {
+      await api(`/chat/screen-share/${requestId}/stop`, { method: 'POST' });
+      loadPendingShares();
+    } catch (err) {
+      setShareError(err.message);
+    }
+  }
+
+  function loadPendingShares() {
+    if (user?.role !== 'admin') return;
+    api('/chat/screen-share/pending')
+      .then((data) => setPendingShares(data.requests || []))
+      .catch(() => {});
+  }
+
+  async function refreshMyShareRequest() {
+    try {
+      const data = await api('/chat/screen-share/mine');
+      const request = data.request;
+      const previousStatus = shareRequestRef.current?.status;
+      if (!request || request.status === 'ended') {
+        setShareRequestSync(null);
+        return;
+      }
+      setShareRequestSync(request);
+      if (request.status === 'rejected' && previousStatus !== 'rejected') {
+        setShareError('Your screen share request was rejected by an admin.');
+      } else if (request.status === 'revoked') {
+        if (shareStreamRef.current) {
+          stopShare(true);
+          setShareError('Screen sharing was stopped by an admin.');
+        }
+        setShareRequestSync(null);
+      }
+    } catch {
+      // Polling is best-effort.
+    }
+  }
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      refreshMyShareRequest();
+      loadPendingShares();
+    }, 4000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.role]);
+
+  useEffect(() => {
+    refreshMyShareRequest();
+    loadPendingShares();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function toggleShareFullscreen() {
     const stage = shareStageRef.current;
@@ -912,6 +1036,8 @@ export default function ChatPage() {
   ];
 
   const searchValue = roomSearch.trim().toLowerCase();
+  const shareStageRequest =
+    shareRequest && ['pending', 'approved'].includes(shareRequest.status) ? shareRequest : null;
   const filteredRooms = rooms.filter((room) => {
     if (!searchValue) return true;
     const peer = peerOf(room);
@@ -940,6 +1066,63 @@ export default function ChatPage() {
       {error && (
         <div className="mb-3">
           <Alert>{error}</Alert>
+        </div>
+      )}
+
+      {user?.role === 'admin' && pendingShares.length > 0 && (
+        <div className="mb-3 space-y-2">
+          {pendingShares.map((request) => {
+            const requester = request.requesterId;
+            const requesterName = requester?.name || 'A teammate';
+            return (
+              <div
+                key={request._id}
+                className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3"
+              >
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700">
+                  <ScreenShare size={17} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-amber-900">
+                    {request.status === 'pending'
+                      ? `${requesterName} is requesting screen share approval`
+                      : `${requesterName} is sharing their screen`}
+                  </p>
+                  <p className="text-xs text-amber-700">
+                    {[requester?.role ? roleLabel(requester.role) : '', requester?.designation]
+                      .filter(Boolean)
+                      .join(' · ') || 'Workspace chat'}
+                  </p>
+                </div>
+                {request.status === 'pending' ? (
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => decideShare(request._id, 'approve')}
+                      className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => decideShare(request._id, 'reject')}
+                      className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => revokeShare(request._id)}
+                    className="shrink-0 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+                  >
+                    Stop sharing
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -1096,16 +1279,32 @@ export default function ChatPage() {
                     </span>
                     <button
                       type="button"
-                      onClick={shareStream ? () => stopShare(true) : startShare}
+                      onClick={handleShareClick}
                       className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
                         shareStream
                           ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                          : shareRequest && ['pending', 'approved'].includes(shareRequest.status)
+                            ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                            : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                       }`}
-                      title={shareStream ? 'Stop screen sharing' : 'Share your screen with this chat'}
+                      title={
+                        shareStream
+                          ? 'Stop screen sharing'
+                          : shareRequest?.status === 'pending'
+                            ? 'Screen share request pending admin approval'
+                            : 'Share your screen with this chat (admin approval required)'
+                      }
                     >
                       <ScreenShare size={14} />
-                      <span className="hidden sm:inline">{shareStream ? 'Stop sharing' : 'Share Screen'}</span>
+                      <span className="hidden sm:inline">
+                        {shareStream
+                          ? 'Stop sharing'
+                          : shareRequest?.status === 'pending'
+                            ? 'Awaiting approval'
+                            : shareRequest?.status === 'approved'
+                              ? 'Start sharing'
+                              : 'Share Screen'}
+                      </span>
                     </button>
                     {activeRoom.type === 'group' && (
                       <button
@@ -1120,14 +1319,43 @@ export default function ChatPage() {
                   </div>
                 </header>
 
-                {shareStream && (
+                {(shareStream || shareStageRequest) && (
                   <div ref={shareStageRef} className="border-b border-slate-800 bg-slate-900">
                     {shareError && (
                       <div className="px-3 pt-2">
                         <Alert>{shareError}</Alert>
                       </div>
                     )}
-                    {shareMinimized ? (
+                    {!shareStream ? (
+                      <div className="flex items-center gap-2 px-3 py-2.5 text-xs">
+                        <span className="relative flex h-2 w-2">
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                          <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500" />
+                        </span>
+                        <ScreenShare size={14} className="text-amber-300" />
+                        <p className="min-w-0 flex-1 truncate font-medium text-slate-200">
+                          {shareRequest?.status === 'approved'
+                            ? 'Approved by admin — ready to share'
+                            : 'Waiting for Admin approval to share screen…'}
+                        </p>
+                        {shareRequest?.status === 'approved' && (
+                          <button
+                            type="button"
+                            onClick={captureAndShare}
+                            className="shrink-0 rounded-lg bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-500"
+                          >
+                            Start sharing
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={closeShareRequest}
+                          className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-300 hover:bg-white/10"
+                        >
+                          Cancel request
+                        </button>
+                      </div>
+                    ) : shareMinimized ? (
                       <button
                         type="button"
                         onClick={() => setShareMinimized(false)}

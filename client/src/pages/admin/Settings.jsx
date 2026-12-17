@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Building2, CheckCircle2, Landmark, Mail, Phone, Save } from 'lucide-react';
+import { Building2, CheckCircle2, Landmark, Mail, MapPin, Pencil, Phone, Plus, Save, Trash2 } from 'lucide-react';
 import { api } from '../../api';
-import { Alert, PageHeader, Spinner, btnPrimary, inputClass } from '../../components/ui';
+import { Alert, Modal, PageHeader, Spinner, btnDanger, btnGhost, btnPrimary, inputClass } from '../../components/ui';
 
 const SECTIONS = [
   {
@@ -19,9 +19,6 @@ const SECTIONS = [
       ['email', 'Official email'],
       ['website', 'Website'],
       ['workingHours', 'Standard working hours'],
-      ['signatoryName', 'Authorized signatory name'],
-      ['signatoryDesignation', 'Authorized signatory designation'],
-      ['jurisdiction', 'Jurisdiction / legal venue'],
     ],
   },
   {
@@ -54,12 +51,92 @@ const SECTIONS = [
 
 const ALL_FIELDS = SECTIONS.flatMap((section) => section.fields.map(([key]) => key));
 
+const EMPTY_BRANCH = { name: '', address: '', phone: '', email: '', overview: '', solutions: '' };
+
+function BranchModal({ branch, onClose, onSaved }) {
+  const [form, setForm] = useState({
+    name: branch?.name || '',
+    address: branch?.address || '',
+    phone: branch?.phone || '',
+    email: branch?.email || '',
+    overview: branch?.overview || '',
+    solutions: (branch?.solutions || []).join('\n'),
+  });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const body = { ...form, solutions: form.solutions };
+      if (branch?._id) {
+        await api(`/settings/branches/${branch._id}`, { method: 'PUT', body });
+      } else {
+        await api('/settings/branches', { method: 'POST', body });
+      }
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={branch?._id ? 'Edit branch' : 'Add branch'} onClose={onClose} wide>
+      <form onSubmit={submit} className="space-y-4">
+        <Alert>{error}</Alert>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-xs font-medium text-slate-500">Branch name</span>
+            <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputClass} required />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-xs font-medium text-slate-500">Address</span>
+            <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className={inputClass} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-500">Phone</span>
+            <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={inputClass} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-500">Email</span>
+            <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={inputClass} />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-xs font-medium text-slate-500">Overview / scope</span>
+            <textarea rows={3} value={form.overview} onChange={(e) => setForm({ ...form, overview: e.target.value })} className={inputClass} />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className="mb-1 block text-xs font-medium text-slate-500">Solutions &amp; services (one per line)</span>
+            <textarea rows={5} value={form.solutions} onChange={(e) => setForm({ ...form, solutions: e.target.value })} className={inputClass} />
+          </label>
+        </div>
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btnGhost} onClick={onClose}>Cancel</button>
+          <button type="submit" className={btnPrimary} disabled={busy}>{busy ? 'Saving…' : 'Save branch'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export default function AdminSettings() {
   const [settings, setSettings] = useState(null);
   const [form, setForm] = useState({});
+  const [branches, setBranches] = useState(null);
+  const [branchModal, setBranchModal] = useState(null);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  function loadBranches() {
+    return api('/settings/branches')
+      .then((data) => setBranches(data.branches || []))
+      .catch((err) => setError(err.message));
+  }
 
   useEffect(() => {
     api('/settings/company')
@@ -72,6 +149,7 @@ export default function AdminSettings() {
         setForm(next);
       })
       .catch((err) => setError(err.message));
+    loadBranches();
   }, []);
 
   function update(key, value) {
@@ -95,6 +173,16 @@ export default function AdminSettings() {
     }
   }
 
+  async function removeBranch(branch) {
+    if (!window.confirm(`Delete "${branch.name}"?`)) return;
+    try {
+      await api(`/settings/branches/${branch._id}`, { method: 'DELETE' });
+      await loadBranches();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   if (!settings && !error) return <Spinner />;
 
   const fullAddress = [settings?.addressLine, settings?.city, settings?.state, settings?.pinCode, settings?.country]
@@ -106,7 +194,7 @@ export default function AdminSettings() {
       <PageHeader
         eyebrow="Administration"
         title="Settings"
-        subtitle="Company details and organization settings — used across offer letters, documents and payroll."
+        subtitle="Company details, branches and organization settings — used across offer letters, documents and payroll."
       />
 
       {settings && (
@@ -133,10 +221,6 @@ export default function AdminSettings() {
             </div>
             <div className="text-right text-xs text-slate-400">
               <p>{settings.workingHours}</p>
-              <p className="mt-1">
-                Signatory: {settings.signatoryName}{settings.signatoryDesignation ? `, ${settings.signatoryDesignation}` : ''}
-              </p>
-              <p>{settings.jurisdiction}</p>
             </div>
           </div>
         </div>
@@ -178,6 +262,68 @@ export default function AdminSettings() {
         </div>
         <Alert>{error}</Alert>
       </form>
+
+      <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 font-semibold text-slate-900">
+              <MapPin size={17} className="text-teal-700" /> Branches
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">Company branches and their service scope.</p>
+          </div>
+          <button type="button" className={btnPrimary} onClick={() => setBranchModal({ ...EMPTY_BRANCH })}>
+            <Plus size={16} /> Add branch
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-3">
+          {branches === null && <Spinner />}
+          {branches?.length === 0 && <p className="text-sm text-slate-400">No branches yet.</p>}
+          {branches?.map((branch) => (
+            <div key={branch._id} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-900">{branch.name}</p>
+                  {branch.address && <p className="mt-0.5 text-sm text-slate-600">{branch.address}</p>}
+                  <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                    {branch.phone && <span className="inline-flex items-center gap-1"><Phone size={11} /> {branch.phone}</span>}
+                    {branch.email && <span className="inline-flex items-center gap-1"><Mail size={11} /> {branch.email}</span>}
+                  </div>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <button type="button" className={btnGhost} onClick={() => setBranchModal(branch)}>
+                    <Pencil size={14} /> Edit
+                  </button>
+                  <button type="button" className={btnDanger} onClick={() => removeBranch(branch)}>
+                    <Trash2 size={14} /> Delete
+                  </button>
+                </div>
+              </div>
+              {branch.overview && <p className="mt-3 text-sm text-slate-600">{branch.overview}</p>}
+              {branch.solutions?.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {branch.solutions.map((solution) => (
+                    <span key={solution} className="rounded-full bg-teal-50 px-2.5 py-1 text-[11px] font-medium text-teal-800 ring-1 ring-inset ring-teal-600/15">
+                      {solution}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {branchModal && (
+        <BranchModal
+          branch={branchModal._id ? branchModal : null}
+          onClose={() => setBranchModal(null)}
+          onSaved={async () => {
+            setBranchModal(null);
+            await loadBranches();
+          }}
+        />
+      )}
     </div>
   );
 }

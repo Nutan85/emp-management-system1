@@ -23,6 +23,10 @@ export default function ManagerDashboard() {
 
   useEffect(() => {
     api('/dashboard/manager').then(setData).catch((err) => setError(err.message));
+    const timer = setInterval(() => {
+      api('/dashboard/manager').then(setData).catch(() => {});
+    }, 8000);
+    return () => clearInterval(timer);
   }, []);
 
   if (error) return <p className="text-sm text-rose-600">{error}</p>;

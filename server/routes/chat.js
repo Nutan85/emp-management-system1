@@ -3,8 +3,9 @@ import mongoose from 'mongoose';
 import { Router } from 'express';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
+import ScreenShareRequest from '../models/ScreenShareRequest.js';
 import User from '../models/User.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { chatUpload } from '../middleware/chatUpload.js';
 import { refId } from '../utils/team.js';
 
@@ -451,6 +452,136 @@ router.post('/messages/:id/vote', async (req, res, next) => {
     await message.save();
     const populated = await Message.findById(message._id).populate('senderId', SENDER_FIELDS);
     res.json({ message: populated });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ---- Screen share approval workflow ----
+
+const SHARE_REQUESTER_FIELDS = 'name role designation profilePhoto employeeId employeeCode';
+const OPEN_SHARE_STATUSES = ['pending', 'approved', 'active'];
+
+function serializeShareRequest(request) {
+  const obj = typeof request.toObject === 'function' ? request.toObject() : request;
+  return obj;
+}
+
+async function findShareRequest(id) {
+  if (!mongoose.isValidObjectId(id)) throw httpError(400, 'Invalid share request id');
+  const request = await ScreenShareRequest.findById(id).populate('requesterId', SHARE_REQUESTER_FIELDS);
+  if (!request) throw httpError(404, 'Share request not found');
+  return request;
+}
+
+// Requester creates (or fetches their open) screen share request.
+router.post('/screen-share', async (req, res, next) => {
+  try {
+    const existing = await ScreenShareRequest.findOne({
+      requesterId: req.user.id,
+      status: { $in: OPEN_SHARE_STATUSES },
+    }).populate('requesterId', SHARE_REQUESTER_FIELDS);
+    if (existing) return res.json({ request: serializeShareRequest(existing) });
+
+    let roomId = null;
+    if (req.body.roomId) {
+      const room = await findAccessibleRoom(req.body.roomId, req.user.id);
+      roomId = room._id;
+    }
+    const request = await ScreenShareRequest.create({ requesterId: req.user.id, roomId });
+    const populated = await ScreenShareRequest.findById(request._id).populate(
+      'requesterId',
+      SHARE_REQUESTER_FIELDS
+    );
+    res.status(201).json({ request: serializeShareRequest(populated) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Requester's own latest request (polled while waiting / sharing).
+router.get('/screen-share/mine', async (req, res, next) => {
+  try {
+    const request = await ScreenShareRequest.findOne({ requesterId: req.user.id })
+      .sort({ createdAt: -1 })
+      .populate('requesterId', SHARE_REQUESTER_FIELDS);
+    res.json({ request: request ? serializeShareRequest(request) : null });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Admin: pending approvals + active shares (for banner and revoke).
+router.get('/screen-share/pending', requireAdmin, async (_req, res, next) => {
+  try {
+    const requests = await ScreenShareRequest.find({ status: { $in: ['pending', 'active'] } })
+      .sort({ createdAt: 1 })
+      .populate('requesterId', SHARE_REQUESTER_FIELDS);
+    res.json({ requests: requests.map(serializeShareRequest) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/screen-share/:id/approve', requireAdmin, async (req, res, next) => {
+  try {
+    const request = await findShareRequest(req.params.id);
+    if (request.status !== 'pending') throw httpError(400, 'Only pending requests can be approved');
+    request.status = 'approved';
+    request.decidedBy = req.user.id;
+    request.decidedAt = new Date();
+    await request.save();
+    res.json({ request: serializeShareRequest(request) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/screen-share/:id/reject', requireAdmin, async (req, res, next) => {
+  try {
+    const request = await findShareRequest(req.params.id);
+    if (request.status !== 'pending') throw httpError(400, 'Only pending requests can be rejected');
+    request.status = 'rejected';
+    request.decidedBy = req.user.id;
+    request.decidedAt = new Date();
+    await request.save();
+    res.json({ request: serializeShareRequest(request) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Requester marks their approved request as actively sharing.
+router.post('/screen-share/:id/activate', async (req, res, next) => {
+  try {
+    const request = await findShareRequest(req.params.id);
+    if (String(request.requesterId?._id || request.requesterId) !== String(req.user.id)) {
+      throw httpError(403, 'Only the requester can activate this share');
+    }
+    if (request.status !== 'approved') throw httpError(400, 'Share request is not approved');
+    request.status = 'active';
+    await request.save();
+    res.json({ request: serializeShareRequest(request) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Owner ends their own request; admin can revoke an approved/active share.
+router.post('/screen-share/:id/stop', async (req, res, next) => {
+  try {
+    const request = await findShareRequest(req.params.id);
+    const isOwner = String(request.requesterId?._id || request.requesterId) === String(req.user.id);
+    const isAdmin = req.user.role === 'admin';
+    if (!isOwner && !isAdmin) throw httpError(403, 'You cannot stop this share request');
+    if (!OPEN_SHARE_STATUSES.includes(request.status)) {
+      throw httpError(400, 'This share request is already closed');
+    }
+    request.status = isAdmin && !isOwner ? 'revoked' : 'ended';
+    request.decidedBy = req.user.id;
+    request.decidedAt = new Date();
+    await request.save();
+    res.json({ request: serializeShareRequest(request) });
   } catch (error) {
     next(error);
   }

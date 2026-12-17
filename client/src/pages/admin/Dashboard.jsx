@@ -16,6 +16,10 @@ export default function AdminDashboard() {
     api('/dashboard/admin')
       .then(setData)
       .catch((err) => setError(err.message));
+    const timer = setInterval(() => {
+      api('/dashboard/admin').then(setData).catch(() => {});
+    }, 8000);
+    return () => clearInterval(timer);
   }, []);
 
   if (error) return <p className="text-sm text-rose-600">{error}</p>;

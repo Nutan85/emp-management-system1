@@ -29,6 +29,8 @@ export default function AdminAdvances() {
 
   useEffect(() => {
     load().catch((err) => setError(err.message));
+    const timer = setInterval(() => load().catch(() => {}), 5000);
+    return () => clearInterval(timer);
   }, []);
 
   function open(advance, status) {
