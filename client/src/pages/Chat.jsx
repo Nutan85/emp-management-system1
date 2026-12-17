@@ -12,6 +12,7 @@ import {
   FileText,
   Image as ImageIcon,
   Link2,
+  ListChecks,
   MapPin,
   Maximize,
   Megaphone,
@@ -27,6 +28,7 @@ import {
   Send,
   Settings,
   Smile,
+  Trash2,
   User,
   UserPlus,
   Users,
@@ -437,6 +439,10 @@ export default function ChatPage() {
   const [modal, setModal] = useState(null);
   const [roomSearch, setRoomSearch] = useState('');
   const [votingId, setVotingId] = useState('');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [deletingMessages, setDeletingMessages] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
   const [mobileList, setMobileList] = useState(false);
   const [shareStream, setShareStream] = useState(null);
   const [shareMinimized, setShareMinimized] = useState(false);
@@ -523,17 +529,30 @@ export default function ChatPage() {
     let cancelled = false;
     let timer;
     let lastSync = '';
+    let pollCount = 0;
     setMessages([]);
     setLoadingMessages(true);
     setComposerError('');
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setConfirmAction(null);
 
     async function fetchMessages() {
       try {
-        const suffix = lastSync ? `?after=${encodeURIComponent(lastSync)}` : '';
+        pollCount += 1;
+        const fullSync = pollCount % 5 === 1;
+        const suffix = !fullSync && lastSync ? `?after=${encodeURIComponent(lastSync)}` : '';
         const data = await api(`/chat/rooms/${activeId}/messages${suffix}`);
         if (cancelled) return;
         const incoming = data.messages || [];
-        if (incoming.length) {
+        if (fullSync) {
+          setMessages(incoming);
+          const liveIds = new Set(incoming.map((message) => String(message._id)));
+          setSelectedIds((prev) => {
+            const next = new Set([...prev].filter((id) => liveIds.has(String(id))));
+            return next.size === prev.size ? prev : next;
+          });
+        } else if (incoming.length) {
           const latest = incoming.reduce(
             (max, message) => Math.max(max, new Date(message.updatedAt || message.createdAt).getTime()),
             0,
@@ -1265,6 +1284,60 @@ export default function ChatPage() {
     }
   }
 
+  function toggleSelectMode() {
+    setSelectMode((mode) => {
+      if (mode) setSelectedIds(new Set());
+      return !mode;
+    });
+  }
+
+  function toggleMessageSelected(id) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function deleteSelectedMessages() {
+    const ids = [...selectedIds];
+    if (!ids.length || !activeId || deletingMessages) return;
+    setDeletingMessages(true);
+    try {
+      await api(`/chat/rooms/${activeId}/messages`, {
+        method: 'DELETE',
+        body: { messageIds: ids },
+      });
+      setMessages((prev) => prev.filter((message) => !ids.includes(message._id)));
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      setConfirmAction(null);
+      loadRooms({ silent: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDeletingMessages(false);
+    }
+  }
+
+  async function clearRoomMessages() {
+    if (!activeId || deletingMessages) return;
+    setDeletingMessages(true);
+    try {
+      await api(`/chat/rooms/${activeId}/messages`, { method: 'DELETE', body: { all: true } });
+      setMessages([]);
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      setConfirmAction(null);
+      loadRooms({ silent: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDeletingMessages(false);
+    }
+  }
+
   async function votePoll(message, optionIndex) {
     if (votingId) return;
     setVotingId(message._id);
@@ -1589,6 +1662,27 @@ export default function ChatPage() {
                               : 'Share Screen'}
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={toggleSelectMode}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                        selectMode
+                          ? 'border-teal-500 bg-teal-50 text-teal-700'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                      title={selectMode ? 'Exit selection mode' : 'Select messages to delete'}
+                    >
+                      <ListChecks size={14} />
+                      <span className="hidden sm:inline">{selectMode ? 'Done' : 'Select'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction('clear')}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
+                      title="Clear all messages in this chat"
+                    >
+                      <Trash2 size={14} /> <span className="hidden sm:inline">Clear chat</span>
+                    </button>
                     {activeRoom.type === 'group' && (
                       <button
                         type="button"
@@ -1863,7 +1957,21 @@ export default function ChatPage() {
                                 </span>
                               </div>
                             )}
-                            <div className="flex justify-center">
+                            <div
+                              className={`flex items-center justify-center gap-2 ${selectMode ? 'cursor-pointer' : ''}`}
+                              onClick={selectMode ? () => toggleMessageSelected(message._id) : undefined}
+                            >
+                              {selectMode && (
+                                <span
+                                  className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border transition ${
+                                    selectedIds.has(message._id)
+                                      ? 'border-teal-600 bg-teal-600 text-white'
+                                      : 'border-slate-300 bg-white text-transparent'
+                                  }`}
+                                >
+                                  <Check size={12} strokeWidth={3} />
+                                </span>
+                              )}
                               <span className="inline-flex max-w-[90%] items-center gap-1.5 rounded-full bg-teal-50 px-3 py-1.5 text-[11px] font-medium text-teal-800 ring-1 ring-teal-600/15">
                                 <ScreenShare size={12} className="shrink-0 text-teal-600" />
                                 <span className="truncate">{message.text}</span>
@@ -1881,7 +1989,23 @@ export default function ChatPage() {
                               </span>
                             </div>
                           )}
-                          <div className={`flex gap-2 ${mine ? 'justify-end' : 'justify-start'}`}>
+                          <div
+                            className={`flex items-center gap-2 ${mine ? 'justify-end' : 'justify-start'} ${
+                              selectMode ? 'cursor-pointer' : ''
+                            }`}
+                            onClick={selectMode ? () => toggleMessageSelected(message._id) : undefined}
+                          >
+                            {selectMode && !mine && (
+                              <span
+                                className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border transition ${
+                                  selectedIds.has(message._id)
+                                    ? 'border-teal-600 bg-teal-600 text-white'
+                                    : 'border-slate-300 bg-white text-transparent'
+                                }`}
+                              >
+                                <Check size={12} strokeWidth={3} />
+                              </span>
+                            )}
                             {!mine && (
                               <Avatar name={sender?.name} src={sender?.profilePhoto} size="h-8 w-8" />
                             )}
@@ -1935,12 +2059,48 @@ export default function ChatPage() {
                               </span>
                             </div>
                             {mine && <Avatar name={user?.name} src={user?.profilePhoto} size="h-8 w-8" />}
+                            {selectMode && mine && (
+                              <span
+                                className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border transition ${
+                                  selectedIds.has(message._id)
+                                    ? 'border-teal-600 bg-teal-600 text-white'
+                                    : 'border-slate-300 bg-white text-transparent'
+                                }`}
+                              >
+                                <Check size={12} strokeWidth={3} />
+                              </span>
+                            )}
                           </div>
                         </Fragment>
                       );
                     })}
                   </div>
                 </div>
+
+                {selectMode && (
+                  <div className="flex items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-2.5">
+                    <p className="text-xs font-semibold text-slate-600">
+                      {selectedIds.size} selected
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleSelectMode}
+                        className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAction('delete')}
+                        disabled={!selectedIds.size || deletingMessages}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Trash2 size={13} /> Delete selected
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <form onSubmit={submitMessage} className="border-t border-slate-200 bg-[#f0f2f5] p-3">
                   <div className="mx-auto max-w-4xl">
@@ -2150,6 +2310,57 @@ export default function ChatPage() {
           onClose={() => setModal(null)}
           onSend={(sticker) => sendFromModal({ type: 'sticker', sticker })}
         />
+      )}
+
+      {confirmAction && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4"
+          onClick={() => !deletingMessages && setConfirmAction(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-rose-100 text-rose-600">
+                <Trash2 size={18} />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {confirmAction === 'clear' ? 'Clear this chat?' : 'Delete selected messages?'}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                  {confirmAction === 'clear'
+                    ? 'This permanently removes every message in this conversation for all members. The chat itself stays active.'
+                    : `This permanently deletes ${selectedIds.size} selected message${selectedIds.size === 1 ? '' : 's'} for all members.`}
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                disabled={deletingMessages}
+                className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmAction === 'clear' ? clearRoomMessages : deleteSelectedMessages}
+                disabled={deletingMessages}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+              >
+                {deletingMessages ? (
+                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                ) : (
+                  <Trash2 size={13} />
+                )}
+                {confirmAction === 'clear' ? 'Clear chat' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

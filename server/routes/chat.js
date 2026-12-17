@@ -432,6 +432,35 @@ router.post('/rooms/:id/messages', chatUpload.single('file'), async (req, res, n
   }
 });
 
+// Delete selected messages or clear the whole conversation for room members.
+router.delete('/rooms/:id/messages', async (req, res, next) => {
+  try {
+    const room = await findAccessibleRoom(req.params.id, req.user.id);
+    const clearAll = req.body?.all === true;
+    let filter;
+    if (clearAll) {
+      filter = { roomId: room._id };
+    } else {
+      const ids = Array.isArray(req.body?.messageIds) ? req.body.messageIds : [];
+      const validIds = ids.filter((id) => mongoose.isValidObjectId(String(id)));
+      if (!validIds.length) throw httpError(400, 'Select at least one message to delete');
+      if (validIds.length > 200) throw httpError(400, 'Too many messages selected');
+      filter = { roomId: room._id, _id: { $in: validIds } };
+    }
+    const result = await Message.deleteMany(filter);
+    const latest = await Message.findOne({ roomId: room._id })
+      .sort({ createdAt: -1 })
+      .select('createdAt');
+    await Conversation.updateOne(
+      { _id: room._id },
+      { $set: { lastMessageAt: latest?.createdAt || new Date(0) } }
+    );
+    res.json({ deleted: result.deletedCount || 0 });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/messages/:id/vote', async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) throw httpError(400, 'Invalid message id');
