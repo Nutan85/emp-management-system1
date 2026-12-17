@@ -5,6 +5,7 @@ import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { upload } from '../middleware/upload.js';
 import { buildSalarySlip, computePayroll, normalizeMonth } from '../utils/payroll.js';
 import { assertTeamEmployee, employeeScope } from '../utils/team.js';
+import { saveUpload } from '../utils/mediaStore.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -106,7 +107,7 @@ router.post('/:employeeId/receipt', requireManagerOrAdmin, upload.single('receip
     const snapshot = await computePayroll(employee, month);
     const payroll = await Payroll.findOne({ employeeId: employee._id, month }) || new Payroll({ employeeId: employee._id, month });
     Object.assign(payroll, payrollFields(snapshot));
-    payroll.receiptUrl = `/uploads/${req.file.filename}`;
+    payroll.receiptUrl = `/api/media/${await saveUpload(req.file, req.user.id)}`;
     payroll.receiptName = req.file.originalname || 'salary-receipt';
     payroll.uploadedAt = new Date();
     payroll.uploadedBy = req.user.id;

@@ -9,6 +9,7 @@ import User from '../models/User.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { chatUpload } from '../middleware/chatUpload.js';
 import { refId } from '../utils/team.js';
+import { saveUpload } from '../utils/mediaStore.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -215,7 +216,7 @@ async function buildMessage(req, roomId) {
     if (file.size > MAX_ATTACHMENT) throw httpError(400, 'Chat attachment exceeds the 25MB limit');
     payload.type = typeFromMime(file.mimetype) || 'document';
     payload.text = text;
-    payload.mediaUrl = `/uploads/${file.filename}`;
+    payload.mediaUrl = `/api/media/${await saveUpload(file, req.user.id)}`;
     payload.mediaMime = file.mimetype;
     payload.mediaName = cleanText(file.originalname, 180) || file.filename;
     payload.mediaSize = file.size;

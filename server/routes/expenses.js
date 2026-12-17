@@ -7,6 +7,7 @@ import { upload } from '../middleware/upload.js';
 import { EXPENSE_OPEN_DAYS, SPECIAL_APPROVAL_CODE, expenseAgeDays } from '../utils/expensePolicy.js';
 import { DEFAULT_PROJECTS } from '../utils/projects.js';
 import { assertTeamEmployee, assertTeamRecord, recordFilter } from '../utils/team.js';
+import { saveUpload } from '../utils/mediaStore.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -81,7 +82,7 @@ router.post('/', upload.single('receipt'), async (req, res, next) => {
       description,
       expenseDate: req.body.expenseDate,
       specialApproval: needsApproval,
-      receiptFileUrl: `/uploads/${req.file.filename}`,
+      receiptFileUrl: `/api/media/${await saveUpload(req.file, req.user.id)}`,
       status: 'Pending',
     });
     res.status(201).json({ expense });

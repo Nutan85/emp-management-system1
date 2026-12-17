@@ -4,6 +4,7 @@ import User from '../models/User.js';
 import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { upload } from '../middleware/upload.js';
 import { employeeScope, managesEmployee } from '../utils/team.js';
+import { saveUpload } from '../utils/mediaStore.js';
 import {
   afterShiftMinutesOn,
   eachDay,
@@ -209,7 +210,7 @@ router.post('/punch', upload.single('snapshot'), async (req, res, next) => {
     const day = startOfDay();
     const capturedAt = new Date();
     const stamp = formatTime(capturedAt);
-    const snapshotUrl = `/uploads/${req.file.filename}`;
+    const snapshotUrl = `/api/media/${await saveUpload(req.file, req.user.id)}`;
     const location = String(req.body.location || '').trim().slice(0, 180) || 'Location unavailable';
     const employee = await User.findById(req.user.id).select('managerId');
     let record = await Attendance.findOne({ employeeId: req.user.id, date: day });

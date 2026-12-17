@@ -1,10 +1,5 @@
-import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
-import { fileURLToPath } from 'url';
-
-const uploadDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'uploads');
-fs.mkdirSync(uploadDir, { recursive: true });
 
 const MIME_EXTENSION = {
   'image/jpeg': '.jpg',
@@ -47,16 +42,10 @@ const isAllowed = (file) => {
   return Boolean(MIME_EXTENSION[file.mimetype]);
 };
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadDir),
-  filename: (_req, file, cb) => {
-    const ext = extensionFor(file) || '.bin';
-    cb(null, `chat-${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`);
-  },
-});
-
+// Memory storage: buffers are persisted to MongoDB GridFS by the routes,
+// so uploads work on read-only serverless filesystems (Vercel /var/task).
 export const chatUpload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (!isAllowed(file)) return cb(new Error('CHAT_INVALID_FILE_TYPE'));

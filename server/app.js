@@ -19,6 +19,7 @@ import dailyWorkRoutes from "./routes/dailyWork.js";
 import regularizationRoutes from "./routes/regularizations.js";
 import chatRoutes from "./routes/chat.js";
 import settingsRoutes from "./routes/settings.js";
+import mediaRoutes from "./routes/media.js";
 
 process.env.JWT_SECRET ||= "kp-industries-dev-secret";
 
@@ -56,6 +57,7 @@ app.use("/api/daily-work", dailyWorkRoutes);
 app.use("/api/regularizations", regularizationRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/settings", settingsRoutes);
+app.use("/api/media", mediaRoutes);
 
 const candidateDistPaths = [
   path.resolve(__dirname, "../client/dist"),

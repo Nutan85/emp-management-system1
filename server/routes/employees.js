@@ -16,6 +16,7 @@ import { upload } from '../middleware/upload.js';
 import { managesEmployee } from '../utils/team.js';
 import { summarizeLeaves } from '../utils/leaveBalance.js';
 import { computePayroll, normalizeMonth } from '../utils/payroll.js';
+import { deleteMedia, saveUpload } from '../utils/mediaStore.js';
 import { startOfDay, toDateKey } from '../utils/time.js';
 
 const router = Router();
@@ -24,6 +25,8 @@ router.use(requireAuth);
 const UPLOAD_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'uploads');
 
 async function removeUploadedPhoto(url) {
+  const mediaMatch = String(url || '').match(/^\/api\/media\/([a-fA-F0-9]{24})$/);
+  if (mediaMatch) return deleteMedia(mediaMatch[1]);
   if (!String(url || '').startsWith('/uploads/')) return;
   const filename = path.basename(url);
   await fs.unlink(path.join(UPLOAD_DIR, filename)).catch(() => {});
@@ -301,7 +304,7 @@ router.post('/me/photo', upload.single('photo'), async (req, res, next) => {
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ message: 'Account not found' });
     const previous = user.profilePhoto;
-    user.profilePhoto = `/uploads/${req.file.filename}`;
+    user.profilePhoto = `/api/media/${await saveUpload(req.file, req.user.id)}`;
     await user.save();
     await removeUploadedPhoto(previous);
     res.json({ user });
