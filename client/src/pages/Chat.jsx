@@ -18,6 +18,7 @@ import {
   MessageCircle,
   Mic,
   Minimize2,
+  MonitorUp,
   Music,
   Paperclip,
   Plus,
@@ -29,6 +30,8 @@ import {
   User,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { api } from '../api';
@@ -62,6 +65,9 @@ import {
 } from '../lib/chat';
 
 const URL_PART_RE = /((?:https?:\/\/|www\.)[^\s]+)/gi;
+const ICE_SERVERS = {
+  iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
+};
 const EXACT_URL_RE = /^(?:https?:\/\/|www\.)\S+$/i;
 const URL_START_RE = /^(?:https?:\/\/|www\.)/i;
 
@@ -437,6 +443,9 @@ export default function ChatPage() {
   const [shareError, setShareError] = useState('');
   const [shareRequest, setShareRequest] = useState(null);
   const [pendingShares, setPendingShares] = useState([]);
+  const [activeShares, setActiveShares] = useState(null);
+  const [viewing, setViewing] = useState(null);
+  const [viewMuted, setViewMuted] = useState(true);
 
   const menuRef = useRef(null);
   const docInputRef = useRef(null);
@@ -447,6 +456,12 @@ export default function ChatPage() {
   const shareStageRef = useRef(null);
   const shareStreamRef = useRef(null);
   const shareRequestRef = useRef(null);
+  const viewerVideoRef = useRef(null);
+  const viewerStageRef = useRef(null);
+  const presenterPeersRef = useRef(new Map());
+  const viewerPcRef = useRef(null);
+  const signalCursorRef = useRef('');
+  const seenSignalsRef = useRef(new Set());
   const activeIdRef = useRef('');
 
   activeIdRef.current = activeId;
@@ -709,6 +724,7 @@ export default function ChatPage() {
     shareStreamRef.current = null;
     setShareStream(null);
     setShareMinimized(false);
+    closeAllPresenterPeers();
     stream?.getTracks().forEach((track) => track.stop());
     closeShareRequest();
     if (notify) postShareNotice('🖥️ Stopped screen sharing');
@@ -730,7 +746,10 @@ export default function ChatPage() {
       videoTrack?.addEventListener('ended', () => stopShare(true));
       const request = shareRequestRef.current;
       if (request?._id && request.status === 'approved') {
-        api(`/chat/screen-share/${request._id}/activate`, { method: 'POST' })
+        api(`/chat/screen-share/${request._id}/activate`, {
+          method: 'POST',
+          body: { roomId: activeIdRef.current || undefined },
+        })
           .then((data) => setShareRequestSync(data.request))
           .catch(() => {});
       }
@@ -769,13 +788,32 @@ export default function ChatPage() {
     }
   }
 
+  async function startAdminShare() {
+    setShareError('');
+    try {
+      const data = await api('/chat/screen-share', {
+        method: 'POST',
+        body: { roomId: activeId || undefined },
+      });
+      let request = data.request;
+      if (request.status === 'pending') {
+        const approved = await api(`/chat/screen-share/${request._id}/approve`, { method: 'POST' });
+        request = approved.request;
+      }
+      setShareRequestSync(request);
+      captureAndShare();
+    } catch (err) {
+      setShareError(err.message || 'Could not start screen sharing.');
+    }
+  }
+
   function handleShareClick() {
     if (shareStreamRef.current) {
       stopShare(true);
       return;
     }
     if (user?.role === 'admin') {
-      captureAndShare();
+      startAdminShare();
     } else {
       requestShare();
     }
@@ -812,6 +850,7 @@ export default function ChatPage() {
       const request = data.request;
       const previousStatus = shareRequestRef.current?.status;
       if (!request || request.status === 'ended') {
+        if (shareStreamRef.current) stopShare(true);
         setShareRequestSync(null);
         return;
       }
@@ -830,11 +869,226 @@ export default function ChatPage() {
     }
   }
 
+  // ---- WebRTC screen-share engine (MongoDB-backed signaling) ----
+
+  function sendShareSignal(sessionId, type, to, payload = null) {
+    api(`/chat/screen-share/${sessionId}/signal`, {
+      method: 'POST',
+      body: { type, to, payload },
+    }).catch(() => {});
+  }
+
+  function loadActiveShares() {
+    api('/chat/screen-share/active')
+      .then((data) => setActiveShares(data.sessions || []))
+      .catch(() => {});
+  }
+
+  function mySessionIsActive(sessionId) {
+    const request = shareRequestRef.current;
+    return Boolean(request && String(request._id) === String(sessionId) && request.status === 'active');
+  }
+
+  function ensurePresenterPeer(viewerId) {
+    const key = String(viewerId);
+    const existing = presenterPeersRef.current.get(key);
+    if (existing) return existing;
+    const pc = new RTCPeerConnection(ICE_SERVERS);
+    const stream = shareStreamRef.current;
+    stream?.getTracks().forEach((track) => pc.addTrack(track, stream));
+    pc.onicecandidate = (event) => {
+      const request = shareRequestRef.current;
+      if (event.candidate && request?.status === 'active') {
+        sendShareSignal(request._id, 'ice', key, event.candidate.toJSON());
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      if (['failed', 'closed'].includes(pc.connectionState)) closePresenterPeer(key, false);
+    };
+    presenterPeersRef.current.set(key, pc);
+    return pc;
+  }
+
+  async function handlePeerJoin(sessionId, viewerId) {
+    if (!mySessionIsActive(sessionId) || !shareStreamRef.current || !viewerId) return;
+    try {
+      const pc = ensurePresenterPeer(viewerId);
+      if (pc.signalingState === 'stable' && !pc.localDescription) {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendShareSignal(sessionId, 'offer', String(viewerId), { type: offer.type, sdp: offer.sdp });
+      }
+    } catch {
+      // Negotiation errors are non-fatal; the viewer can rejoin.
+    }
+  }
+
+  function closePresenterPeer(viewerId, notify = true) {
+    const key = String(viewerId);
+    const pc = presenterPeersRef.current.get(key);
+    if (!pc) return;
+    presenterPeersRef.current.delete(key);
+    try {
+      pc.close();
+    } catch {}
+    if (notify && shareRequestRef.current?.status === 'active') {
+      sendShareSignal(shareRequestRef.current._id, 'peer-left', key, null);
+    }
+  }
+
+  function closeAllPresenterPeers() {
+    [...presenterPeersRef.current.keys()].forEach((viewerId) => closePresenterPeer(viewerId, false));
+  }
+
+  async function startViewing(session) {
+    if (viewerPcRef.current) return;
+    try {
+      const pc = new RTCPeerConnection(ICE_SERVERS);
+      viewerPcRef.current = { sessionId: String(session._id), pc, session };
+      pc.ontrack = (event) => {
+        const stream = event.streams?.[0];
+        if (stream) {
+          setViewing((current) =>
+            current && String(current.session?._id) === String(session._id)
+              ? { ...current, stream, status: 'live' }
+              : current,
+          );
+        }
+      };
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          sendShareSignal(session._id, 'ice', 'presenter', event.candidate.toJSON());
+        }
+      };
+      pc.onconnectionstatechange = () => {
+        if (['failed', 'closed'].includes(pc.connectionState)) teardownViewing();
+      };
+      setViewing({ session, stream: null, status: 'connecting' });
+      setViewMuted(true);
+      sendShareSignal(session._id, 'peer-join', 'presenter', null);
+    } catch (err) {
+      setShareError(err?.message || 'Could not connect to the screen share.');
+    }
+  }
+
+  async function handleViewerOffer(signal) {
+    const viewer = viewerPcRef.current;
+    if (!viewer || String(viewer.sessionId) !== String(signal.sessionId) || !signal.payload) return;
+    try {
+      await viewer.pc.setRemoteDescription(new RTCSessionDescription(signal.payload));
+      const answer = await viewer.pc.createAnswer();
+      await viewer.pc.setLocalDescription(answer);
+      sendShareSignal(signal.sessionId, 'answer', 'presenter', { type: answer.type, sdp: answer.sdp });
+    } catch {
+      // Ignore malformed offers.
+    }
+  }
+
+  function teardownViewing() {
+    const viewer = viewerPcRef.current;
+    viewerPcRef.current = null;
+    if (viewer?.sessionId) {
+      sendShareSignal(viewer.sessionId, 'peer-left', 'presenter', null);
+    }
+    try {
+      viewer?.pc?.close();
+    } catch {}
+    setViewing(null);
+    setViewMuted(true);
+  }
+
+  function handleShareSignal(signal) {
+    const signalId = String(signal._id || '');
+    if (signalId) {
+      if (seenSignalsRef.current.has(signalId)) return;
+      if (seenSignalsRef.current.size > 1000) seenSignalsRef.current.clear();
+      seenSignalsRef.current.add(signalId);
+    }
+    const fromId = signal.fromUserId?._id || signal.fromUserId;
+    switch (signal.type) {
+      case 'peer-join':
+        handlePeerJoin(signal.sessionId, fromId);
+        break;
+      case 'offer':
+        handleViewerOffer(signal);
+        break;
+      case 'answer': {
+        const pc = presenterPeersRef.current.get(String(fromId));
+        if (pc && signal.payload) {
+          pc.setRemoteDescription(new RTCSessionDescription(signal.payload)).catch(() => {});
+        }
+        break;
+      }
+      case 'ice': {
+        const payload = signal.payload;
+        if (!payload) break;
+        const viewer = viewerPcRef.current;
+        if (
+          viewer &&
+          String(viewer.sessionId) === String(signal.sessionId) &&
+          String(signal.toUserId) === String(user?._id)
+        ) {
+          viewer.pc.addIceCandidate(new RTCIceCandidate(payload)).catch(() => {});
+          break;
+        }
+        const pc = presenterPeersRef.current.get(String(fromId));
+        if (pc && mySessionIsActive(signal.sessionId)) {
+          pc.addIceCandidate(new RTCIceCandidate(payload)).catch(() => {});
+        }
+        break;
+      }
+      case 'peer-left':
+        if (mySessionIsActive(signal.sessionId)) closePresenterPeer(fromId, false);
+        break;
+      case 'stop':
+        if (viewerPcRef.current && String(viewerPcRef.current.sessionId) === String(signal.sessionId)) {
+          teardownViewing();
+        }
+        if (mySessionIsActive(signal.sessionId)) {
+          closeAllPresenterPeers();
+          stopShare(true);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  async function pollShareSignals() {
+    try {
+      const cursor = signalCursorRef.current
+        ? `?after=${encodeURIComponent(signalCursorRef.current)}`
+        : '';
+      const data = await api(`/chat/screen-share/signals${cursor}`);
+      const signals = data.signals || [];
+      signals.forEach(handleShareSignal);
+      if (signals.length) {
+        signalCursorRef.current = signals[signals.length - 1].createdAt;
+      } else if (!signalCursorRef.current) {
+        signalCursorRef.current = new Date().toISOString();
+      }
+    } catch {
+      // Signaling poll is best-effort.
+    }
+  }
+
+  function toggleViewerFullscreen() {
+    const stage = viewerStageRef.current;
+    if (!stage) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      stage.requestFullscreen?.().catch(() => setShareError('Fullscreen is not available here.'));
+    }
+  }
+
   useEffect(() => {
     const timer = setInterval(() => {
       refreshMyShareRequest();
       loadPendingShares();
-    }, 4000);
+      loadActiveShares();
+      pollShareSignals();
+    }, 2500);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.role]);
@@ -842,8 +1096,25 @@ export default function ChatPage() {
   useEffect(() => {
     refreshMyShareRequest();
     loadPendingShares();
+    loadActiveShares();
+    pollShareSignals();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (viewerVideoRef.current && viewing?.stream) {
+      viewerVideoRef.current.srcObject = viewing.stream;
+      viewerVideoRef.current.muted = viewMuted;
+    }
+  }, [viewing?.stream, viewMuted]);
+
+  // If the session disappears from the active list (stop/revoke/network), close the viewer stage.
+  useEffect(() => {
+    if (!viewing || activeShares === null) return;
+    const stillActive = activeShares.some((session) => String(session._id) === String(viewing.session?._id));
+    if (!stillActive) teardownViewing();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeShares]);
 
   function toggleShareFullscreen() {
     const stage = shareStageRef.current;
@@ -861,7 +1132,14 @@ export default function ChatPage() {
     }
   }, [shareStream, shareMinimized]);
 
-  useEffect(() => () => stopShare(false), []);
+  useEffect(
+    () => () => {
+      teardownViewing();
+      stopShare(false);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   async function sendStructured(payload) {
     if (!activeId) throw new Error('Choose a conversation first');
@@ -1038,6 +1316,11 @@ export default function ChatPage() {
   const searchValue = roomSearch.trim().toLowerCase();
   const shareStageRequest =
     shareRequest && ['pending', 'approved'].includes(shareRequest.status) ? shareRequest : null;
+  const visibleShares = (activeShares || []).filter((session) => {
+    if (String(session.requesterId?._id) === String(user?._id)) return false;
+    const roomId = session.roomId ? String(session.roomId) : '';
+    return !roomId || roomId === String(activeRoom?._id);
+  });
   const filteredRooms = rooms.filter((room) => {
     if (!searchValue) return true;
     const peer = peerOf(room);
@@ -1318,6 +1601,105 @@ export default function ChatPage() {
                     )}
                   </div>
                 </header>
+
+                {visibleShares.map((session) => {
+                  const presenter = session.requesterId;
+                  const presenterName = presenter?.name || 'A teammate';
+                  const viewingThis = viewing && String(viewing.session?._id) === String(session._id);
+                  if (viewingThis) {
+                    return (
+                      <div key={session._id} ref={viewerStageRef} className="border-b border-slate-800 bg-slate-900">
+                        <div className="p-3">
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+                                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
+                              </span>
+                              <p className="truncate text-xs font-semibold text-white">
+                                Live Screen Share from {presenterName}
+                              </p>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  viewing.stream ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                                }`}
+                              >
+                                {viewing.stream ? 'Live' : 'Connecting…'}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewMuted((muted) => !muted)}
+                                className="grid h-7 w-7 place-items-center rounded-lg text-slate-300 hover:bg-white/10"
+                                title={viewMuted ? 'Unmute' : 'Mute'}
+                                aria-label={viewMuted ? 'Unmute' : 'Mute'}
+                              >
+                                {viewMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={toggleViewerFullscreen}
+                                className="grid h-7 w-7 place-items-center rounded-lg text-slate-300 hover:bg-white/10"
+                                title="Toggle fullscreen"
+                                aria-label="Toggle fullscreen"
+                              >
+                                <Maximize size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={teardownViewing}
+                                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                              >
+                                <X size={13} /> Stop viewing
+                              </button>
+                            </div>
+                          </div>
+                          <div className="relative">
+                            <video
+                              ref={viewerVideoRef}
+                              autoPlay
+                              playsInline
+                              muted={viewMuted}
+                              className="max-h-80 w-full rounded-xl bg-black object-contain"
+                            />
+                            {!viewing.stream && (
+                              <div className="absolute inset-0 grid place-items-center rounded-xl">
+                                <div className="flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-xs font-medium text-white">
+                                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                                  Connecting to {presenterName}'s screen…
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={session._id}
+                      className="flex flex-wrap items-center gap-3 border-b border-teal-800/40 bg-teal-50/80 px-4 py-2.5"
+                    >
+                      <span className="relative flex h-2.5 w-2.5 shrink-0">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+                        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
+                      </span>
+                      <MonitorUp size={16} className="shrink-0 text-teal-700" />
+                      <p className="min-w-0 flex-1 truncate text-xs font-medium text-teal-900">
+                        <span className="font-semibold">{presenterName}</span> is sharing their screen
+                        {presenter?.role ? ` · ${roleLabel(presenter.role)}` : ''}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => startViewing(session)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                      >
+                        <ScreenShare size={13} /> View Screen
+                      </button>
+                    </div>
+                  );
+                })}
 
                 {(shareStream || shareStageRequest) && (
                   <div ref={shareStageRef} className="border-b border-slate-800 bg-slate-900">

@@ -4,6 +4,7 @@ import { Router } from 'express';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import ScreenShareRequest from '../models/ScreenShareRequest.js';
+import ScreenShareSignal from '../models/ScreenShareSignal.js';
 import User from '../models/User.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { chatUpload } from '../middleware/chatUpload.js';
@@ -559,6 +560,10 @@ router.post('/screen-share/:id/activate', async (req, res, next) => {
       throw httpError(403, 'Only the requester can activate this share');
     }
     if (request.status !== 'approved') throw httpError(400, 'Share request is not approved');
+    if (req.body.roomId) {
+      const room = await findAccessibleRoom(req.body.roomId, req.user.id);
+      request.roomId = room._id;
+    }
     request.status = 'active';
     await request.save();
     res.json({ request: serializeShareRequest(request) });
@@ -581,7 +586,88 @@ router.post('/screen-share/:id/stop', async (req, res, next) => {
     request.decidedBy = req.user.id;
     request.decidedAt = new Date();
     await request.save();
+    await ScreenShareSignal.create({
+      sessionId: request._id,
+      fromUserId: req.user.id,
+      toUserId: 'all',
+      type: 'stop',
+      payload: { status: request.status },
+    }).catch(() => {});
     res.json({ request: serializeShareRequest(request) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Active screen-share sessions visible to every participant (for viewer banners).
+router.get('/screen-share/active', async (req, res, next) => {
+  try {
+    const requests = await ScreenShareRequest.find({ status: 'active' })
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .populate('requesterId', SHARE_REQUESTER_FIELDS);
+    res.json({ sessions: requests.map(serializeShareRequest) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+const SIGNAL_TYPES = ['peer-join', 'offer', 'answer', 'ice', 'peer-left', 'stop'];
+const SIGNAL_TARGETS = new Set(['presenter', 'all']);
+
+function isValidSignalTarget(value) {
+  return SIGNAL_TARGETS.has(value) || mongoose.isValidObjectId(String(value));
+}
+
+// WebRTC signaling over MongoDB (works on serverless where sockets are unavailable).
+router.post('/screen-share/:id/signal', async (req, res, next) => {
+  try {
+    const request = await findShareRequest(req.params.id);
+    if (!['approved', 'active'].includes(request.status)) {
+      throw httpError(400, 'Screen share session is not open for signaling');
+    }
+    const { type, to, payload } = req.body || {};
+    if (!SIGNAL_TYPES.includes(type)) throw httpError(400, 'Unsupported signal type');
+    if (!isValidSignalTarget(to)) throw httpError(400, 'Invalid signal target');
+    if (payload !== undefined && payload !== null && (typeof payload !== 'object' || JSON.stringify(payload).length > 128 * 1024)) {
+      throw httpError(400, 'Signal payload is too large');
+    }
+    const signal = await ScreenShareSignal.create({
+      sessionId: request._id,
+      fromUserId: req.user.id,
+      toUserId: String(to),
+      type,
+      payload: payload ?? null,
+    });
+    res.status(201).json({ signal });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Poll for signals addressed to me, broadcast to everyone, or to the presenter role.
+router.get('/screen-share/signals', async (req, res, next) => {
+  try {
+    const afterParam = cleanText(req.query.after, 40);
+    const after = afterParam ? new Date(afterParam) : null;
+    if (after && Number.isNaN(after.getTime())) throw httpError(400, 'Invalid after timestamp');
+
+    const or = [{ toUserId: String(req.user.id) }, { toUserId: 'all' }];
+    const mySessions = await ScreenShareRequest.find({
+      requesterId: req.user.id,
+      status: { $in: ['approved', 'active'] },
+    }).select('_id');
+    if (mySessions.length) {
+      or.push({ toUserId: 'presenter', sessionId: { $in: mySessions.map((s) => s._id) } });
+    }
+
+    const filter = { $or: or };
+    if (after) filter.createdAt = { $gt: after };
+    const signals = await ScreenShareSignal.find(filter)
+      .sort({ createdAt: 1 })
+      .limit(200)
+      .populate('fromUserId', SHARE_REQUESTER_FIELDS);
+    res.json({ signals });
   } catch (error) {
     next(error);
   }
