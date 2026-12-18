@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Archive,
   BarChart3,
   CalendarDays,
   Camera,
@@ -7,12 +8,17 @@ import {
   ChevronLeft,
   ChevronUp,
   Download,
+  Eraser,
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  Forward,
   Image as ImageIcon,
+  Info,
   Link2,
   ListChecks,
+  ListPlus,
+  LogOut,
   MapPin,
   Maximize,
   Megaphone,
@@ -23,12 +29,15 @@ import {
   MonitorUp,
   Music,
   Paperclip,
+  Pin,
   Plus,
   ScreenShare,
   Search,
   Send,
   Settings,
   Smile,
+  Star,
+  TimerOff,
   Trash2,
   User,
   UserPlus,
@@ -39,6 +48,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { Alert, Avatar, PageHeader, inputClass } from '../components/ui';
+import ChatInfoDrawer from '../components/ChatInfoDrawer';
 import { useAuth } from '../context/AuthContext';
 import {
   AudioModal,
@@ -81,6 +91,25 @@ const mergeMessages = (current, incoming) => {
   incoming.forEach((message) => map.set(message._id, message));
   return [...map.values()].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 };
+
+const DISAPPEAR_LABELS = { 0: 'Off', 24: '24h', 168: '7d', 720: '30d' };
+const disappearHint = (room) => DISAPPEAR_LABELS[room?.state?.disappearHours || 0] || 'Off';
+
+function MenuItem({ icon: Icon, label, hint, danger, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold transition hover:bg-slate-50 ${
+        danger ? 'text-rose-600' : 'text-slate-700'
+      }`}
+    >
+      <Icon size={15} className={danger ? 'text-rose-500' : 'text-slate-400'} />
+      <span className="flex-1">{label}</span>
+      {hint && <span className="text-[10px] text-slate-400">{hint}</span>}
+    </button>
+  );
+}
 
 const matchesUser = (user, needle) =>
   [user.name, user.email, user.employeeId, user.employeeCode, user.designation, user.department, user.role]
@@ -445,6 +474,18 @@ export default function ChatPage() {
   const [deletingMessages, setDeletingMessages] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [infoData, setInfoData] = useState(null);
+  const [infoLoading, setInfoLoading] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [forwardIds, setForwardIds] = useState(null);
+  const [forwardTarget, setForwardTarget] = useState('');
+  const [forwarding, setForwarding] = useState(false);
+  const [disappearOpen, setDisappearOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [customListTag, setCustomListTag] = useState('');
+  const [roomBusy, setRoomBusy] = useState(false);
   const [mobileList, setMobileList] = useState(false);
   const [shareStream, setShareStream] = useState(null);
   const [shareMinimized, setShareMinimized] = useState(false);
@@ -492,7 +533,11 @@ export default function ChatPage() {
   const upsertRoom = useCallback((room) => {
     setRooms((prev) =>
       prev.some((entry) => entry._id === room._id)
-        ? prev.map((entry) => (entry._id === room._id ? room : entry))
+        ? prev.map((entry) =>
+            entry._id === room._id
+              ? { ...room, state: room.state || entry.state }
+              : entry,
+          )
         : [...prev, room],
     );
   }, []);
@@ -539,6 +584,13 @@ export default function ChatPage() {
     setSelectMode(false);
     setSelectedIds(new Set());
     setConfirmAction(null);
+    setInfoOpen(false);
+    setInfoData(null);
+    setSearchOpen(false);
+    setSearchQuery('');
+    setForwardIds(null);
+    setDisappearOpen(false);
+    setListOpen(false);
 
     async function fetchMessages() {
       try {
@@ -644,6 +696,88 @@ export default function ChatPage() {
   }, [menuOpen]);
 
   const activeRoom = rooms.find((room) => room._id === activeId) || null;
+  const pinnedMessages = messages.filter((message) => message.pinned && message.type !== 'notice');
+  const searchNeedle = searchQuery.trim().toLowerCase();
+  const visibleMessages = searchNeedle
+    ? messages.filter((message) =>
+        [message.text, message.mediaName, message.sticker, message.poll?.question, message.event?.title]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(searchNeedle),
+      )
+    : messages;
+
+  const confirmCopy = {
+    delete: {
+      title: 'Delete selected messages?',
+      body: `This permanently deletes ${selectedIds.size} selected message${selectedIds.size === 1 ? '' : 's'} for all members.`,
+      confirm: 'Delete',
+    },
+    clear: {
+      title: 'Clear this chat?',
+      body: 'This permanently removes every message in this conversation for all members. The chat itself stays active.',
+      confirm: 'Clear chat',
+    },
+    close: {
+      title: 'Close chat?',
+      body: 'This hides the conversation from your chat list. It will reappear when a new message arrives.',
+      confirm: 'Close chat',
+    },
+    deleteChat: {
+      title: 'Delete chat?',
+      body:
+        activeRoom?.type === 'group'
+          ? 'This removes the chat from your list. Messages stay for other members.'
+          : 'This permanently deletes all messages in this chat and removes it from your list.',
+      confirm: 'Delete chat',
+    },
+    exitGroup: {
+      title: 'Exit group?',
+      body: 'You will leave this group and stop receiving its messages. An admin can add you back later.',
+      confirm: 'Exit group',
+    },
+  }[confirmAction] || { title: '', body: '', confirm: 'Confirm' };
+
+  async function runConfirmAction() {
+    if (confirmAction === 'delete') return deleteSelectedMessages();
+    if (confirmAction === 'clear') return clearRoomMessages();
+    if (confirmAction === 'close') {
+      setDeletingMessages(true);
+      try {
+        await hideActiveRoom();
+        setConfirmAction(null);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setDeletingMessages(false);
+      }
+      return;
+    }
+    if (confirmAction === 'deleteChat') {
+      setDeletingMessages(true);
+      try {
+        await deleteActiveChat();
+        setConfirmAction(null);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setDeletingMessages(false);
+      }
+      return;
+    }
+    if (confirmAction === 'exitGroup') {
+      setDeletingMessages(true);
+      try {
+        await exitActiveGroup();
+        setConfirmAction(null);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setDeletingMessages(false);
+      }
+    }
+  }
 
   function peerOf(room) {
     if (!room || room.type !== 'direct') return null;
@@ -1359,6 +1493,222 @@ export default function ChatPage() {
     }
   }
 
+  // ---- Favorites, pins, forward, info drawer, room state ----
+
+  function patchMessage(patch) {
+    setMessages((prev) => prev.map((m) => (m._id === patch._id ? { ...m, ...patch } : m)));
+  }
+
+  async function toggleMessageFavorite(message) {
+    try {
+      const data = await api(`/chat/messages/${message._id}/favorite`, {
+        method: 'PATCH',
+        body: { favorite: !message.favorite },
+      });
+      patchMessage(data.message);
+      if (infoOpen) openInfo();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function toggleMessagePin(message) {
+    try {
+      const data = await api(`/chat/messages/${message._id}/pin`, {
+        method: 'PATCH',
+        body: { pin: !message.pinned },
+      });
+      patchMessage(data.message);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function openInfo() {
+    if (!activeId) return;
+    setInfoOpen(true);
+    setInfoLoading(true);
+    try {
+      const data = await api(`/chat/rooms/${activeId}/info`);
+      setInfoData(data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setInfoLoading(false);
+    }
+  }
+
+  function patchRoomState(state) {
+    setRooms((prev) =>
+      prev.map((room) =>
+        room._id === activeId ? { ...room, state: { ...(room.state || {}), ...state } } : room,
+      ),
+    );
+    setInfoData((prev) =>
+      prev?.room?._id === activeId && prev.room
+        ? { ...prev, room: { ...prev.room, state: { ...(prev.room.state || {}), ...state } } }
+        : prev,
+    );
+  }
+
+  async function updateRoomState(patch) {
+    const data = await api(`/chat/rooms/${activeId}/state`, { method: 'PUT', body: patch });
+    patchRoomState(data.state);
+    return data.state;
+  }
+
+  async function toggleRoomFavorite() {
+    setRoomBusy(true);
+    try {
+      await updateRoomState({ favorite: !(activeRoom?.state?.favorite) });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRoomBusy(false);
+    }
+  }
+
+  async function setRoomList(tag) {
+    setRoomBusy(true);
+    try {
+      await updateRoomState({ listTag: tag });
+      setListOpen(false);
+      setCustomListTag('');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRoomBusy(false);
+    }
+  }
+
+  async function setDisappearHours(hours) {
+    setRoomBusy(true);
+    try {
+      await updateRoomState({ disappearHours: hours });
+      setDisappearOpen(false);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRoomBusy(false);
+    }
+  }
+
+  function closeChat() {
+    setHeaderMenuOpen(false);
+    setConfirmAction('close');
+  }
+
+  async function hideActiveRoom() {
+    await api(`/chat/rooms/${activeId}/state`, { method: 'PUT', body: { hidden: true } });
+    setRooms((prev) => prev.filter((room) => room._id !== activeId));
+    setActiveId('');
+    setInfoOpen(false);
+    loadRooms({ silent: true });
+  }
+
+  async function deleteActiveChat() {
+    if (activeRoom?.type !== 'group') {
+      await api(`/chat/rooms/${activeId}/messages`, { method: 'DELETE', body: { all: true } });
+    }
+    await hideActiveRoom();
+  }
+
+  async function exitActiveGroup() {
+    await api(`/chat/rooms/${activeId}/exit`, { method: 'POST' });
+    setRooms((prev) => prev.filter((room) => room._id !== activeId));
+    setActiveId('');
+    setInfoOpen(false);
+    loadRooms({ silent: true });
+  }
+
+  async function updateGroupMembers(ids) {
+    const data = await api(`/chat/rooms/${activeId}`, { method: 'PATCH', body: { memberIds: ids } });
+    upsertRoom(data.room);
+    openInfo();
+    loadRooms({ silent: true });
+  }
+
+  async function exportChat() {
+    setRoomBusy(true);
+    try {
+      const data = await api(`/chat/rooms/${activeId}/messages`);
+      const lines = (data.messages || []).map((message) => {
+        const sender = message.senderId?.name || 'Member';
+        const stamp = new Date(message.createdAt).toLocaleString();
+        let body = message.text || '';
+        if (message.type !== 'text' && !body) {
+          body = `[${message.type}${message.mediaName ? `: ${message.mediaName}` : ''}]`;
+        }
+        if (message.mediaUrl && message.type !== 'text') body += `\n${message.mediaUrl}`;
+        return `[${stamp}] ${sender}: ${body}`;
+      });
+      const blob = new Blob([`KP Industries chat export\nConversation: ${activeRoom ? roomTitle(activeRoom) : activeId}\n\n${lines.join('\n')}\n`], {
+        type: 'text/plain;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `kp-chat-${(roomTitle(activeRoom) || 'export').replace(/[^\w-]+/g, '_')}.txt`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRoomBusy(false);
+    }
+  }
+
+  function openForward(ids) {
+    setForwardIds(ids);
+    setForwardTarget(activeId || '');
+  }
+
+  async function sendForward() {
+    if (!forwardTarget || !forwardIds?.length || forwarding) return;
+    setForwarding(true);
+    try {
+      const data = await api('/chat/messages/forward', {
+        method: 'POST',
+        body: { messageIds: forwardIds, roomId: forwardTarget },
+      });
+      if (String(forwardTarget) === String(activeId)) {
+        setMessages((prev) => mergeMessages(prev, data.messages || []));
+      }
+      setForwardIds(null);
+      loadRooms({ silent: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setForwarding(false);
+    }
+  }
+
+  async function bulkStarSelected() {
+    const ids = [...selectedIds];
+    const messagesToStar = messages.filter((m) => ids.includes(m._id) && !m.favorite);
+    if (!messagesToStar.length) return;
+    setDeletingMessages(true);
+    try {
+      await Promise.all(
+        messagesToStar.map((m) =>
+          api(`/chat/messages/${m._id}/favorite`, { method: 'PATCH', body: { favorite: true } })
+        )
+      );
+      const starred = new Set(messagesToStar.map((m) => m._id));
+      setMessages((prev) => prev.map((m) => (starred.has(m._id) ? { ...m, favorite: true } : m)));
+      setSelectedIds(new Set());
+      setSelectMode(false);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDeletingMessages(false);
+    }
+  }
+
+  function bulkForwardSelected() {
+    openForward([...selectedIds]);
+  }
+
   async function votePoll(message, optionIndex) {
     if (votingId) return;
     setVotingId(message._id);
@@ -1631,7 +1981,7 @@ export default function ChatPage() {
             </div>
           </aside>
 
-          <section className={`${mobileList ? 'hidden' : 'flex'} min-h-0 min-w-0 flex-col md:flex`}>
+          <section className={`${mobileList ? 'hidden' : 'flex'} relative min-h-0 min-w-0 flex-col md:flex`}>
             {activeRoom ? (
               <>
                 <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3">
@@ -1645,15 +1995,33 @@ export default function ChatPage() {
                       <ChevronLeft size={20} />
                     </button>
                     {roomIcon(activeRoom)}
-                    <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={openInfo}
+                      className="min-w-0 rounded-lg px-1 py-0.5 text-left hover:bg-slate-100"
+                      title="View chat info"
+                    >
                       <p className="truncate text-sm font-semibold text-slate-900">{roomTitle(activeRoom)}</p>
                       <p className="truncate text-xs text-slate-500">{roomSubtitle(activeRoom)}</p>
-                    </div>
+                    </button>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 sm:inline-flex">
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Live · auto-refresh
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setSearchOpen((open) => !open)}
+                      className={`grid h-9 w-9 place-items-center rounded-xl border transition ${
+                        searchOpen
+                          ? 'border-teal-500 bg-teal-50 text-teal-700'
+                          : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+                      }`}
+                      title="Search in chat"
+                      aria-label="Search in chat"
+                    >
+                      <Search size={15} />
+                    </button>
                     <button
                       type="button"
                       onClick={handleShareClick}
@@ -1699,29 +2067,77 @@ export default function ChatPage() {
                         <MoreVertical size={17} />
                       </button>
                       {headerMenuOpen && (
-                        <div className="absolute right-0 top-full z-30 mt-2 w-52 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 shadow-2xl">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              toggleSelectMode();
-                              setHeaderMenuOpen(false);
-                            }}
-                            className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-                          >
-                            <ListChecks size={15} className="text-slate-400" />
-                            {selectMode ? 'Done selecting' : 'Select messages'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmAction('clear');
-                              setHeaderMenuOpen(false);
-                            }}
-                            className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
-                          >
-                            <Trash2 size={15} className="text-rose-500" />
-                            Clear chat
-                          </button>
+                        <div className="absolute right-0 top-full z-30 mt-2 max-h-[70vh] w-60 overflow-y-auto rounded-2xl border border-slate-200 bg-white py-1.5 shadow-2xl">
+                          <MenuItem
+                            icon={Info}
+                            label={activeRoom.type === 'group' ? 'Group info' : 'Contact info'}
+                            onClick={() => { setHeaderMenuOpen(false); openInfo(); }}
+                          />
+                          <MenuItem
+                            icon={Search}
+                            label="Search"
+                            onClick={() => { setHeaderMenuOpen(false); setSearchOpen(true); }}
+                          />
+                          <MenuItem
+                            icon={ListChecks}
+                            label={selectMode ? 'Done selecting' : 'Select messages'}
+                            onClick={() => { toggleSelectMode(); setHeaderMenuOpen(false); }}
+                          />
+                          <MenuItem
+                            icon={TimerOff}
+                            label="Disappearing messages"
+                            hint={disappearHint(activeRoom)}
+                            onClick={() => { setHeaderMenuOpen(false); setDisappearOpen(true); }}
+                          />
+                          <MenuItem
+                            icon={Star}
+                            label={activeRoom.state?.favorite ? 'Remove from favourites' : 'Add to favourites'}
+                            onClick={() => { setHeaderMenuOpen(false); toggleRoomFavorite(); }}
+                          />
+                          <MenuItem
+                            icon={ListPlus}
+                            label="Add to list"
+                            hint={activeRoom.state?.listTag || undefined}
+                            onClick={() => { setHeaderMenuOpen(false); setListOpen(true); }}
+                          />
+                          <MenuItem
+                            icon={Download}
+                            label="Export chat"
+                            onClick={() => { setHeaderMenuOpen(false); exportChat(); }}
+                          />
+                          {activeRoom.type === 'group' && (
+                            <MenuItem
+                              icon={Settings}
+                              label="Manage group"
+                              onClick={() => { setHeaderMenuOpen(false); openModal({ type: 'group', room: activeRoom }); }}
+                            />
+                          )}
+                          <div className="my-1 border-t border-slate-100" />
+                          <MenuItem
+                            icon={Archive}
+                            label="Close chat"
+                            onClick={closeChat}
+                          />
+                          <MenuItem
+                            icon={Trash2}
+                            label="Clear chat"
+                            danger
+                            onClick={() => { setHeaderMenuOpen(false); setConfirmAction('clear'); }}
+                          />
+                          <MenuItem
+                            icon={Eraser}
+                            label="Delete chat"
+                            danger
+                            onClick={() => { setHeaderMenuOpen(false); setConfirmAction('deleteChat'); }}
+                          />
+                          {activeRoom.type === 'group' && (
+                            <MenuItem
+                              icon={LogOut}
+                              label="Exit group"
+                              danger
+                              onClick={() => { setHeaderMenuOpen(false); setConfirmAction('exitGroup'); }}
+                            />
+                          )}
                         </div>
                       )}
                     </div>
@@ -1737,6 +2153,55 @@ export default function ChatPage() {
                     )}
                   </div>
                 </header>
+
+                {searchOpen && (
+                  <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-2">
+                    <Search size={15} className="shrink-0 text-slate-400" />
+                    <input
+                      autoFocus
+                      className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+                      placeholder="Search in this chat…"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                    />
+                    {searchQuery && (
+                      <span className="text-[11px] font-semibold text-slate-400">
+                        {visibleMessages.length} result{visibleMessages.length === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { setSearchOpen(false); setSearchQuery(''); }}
+                      className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                      aria-label="Close search"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                )}
+
+                {pinnedMessages.length > 0 && !searchOpen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const first = pinnedMessages[pinnedMessages.length - 1];
+                      document.getElementById(`msg-${first._id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                    className="flex w-full items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-left hover:bg-amber-100/70"
+                  >
+                    <Pin size={13} className="shrink-0 text-amber-600" fill="currentColor" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-amber-700">
+                        {pinnedMessages.length} pinned message{pinnedMessages.length === 1 ? '' : 's'}
+                      </p>
+                      <p className="truncate text-xs text-slate-600">
+                        {pinnedMessages[pinnedMessages.length - 1].text ||
+                          pinnedMessages[pinnedMessages.length - 1].senderId?.name ||
+                          'Pinned message'}
+                      </p>
+                    </div>
+                  </button>
+                )}
 
                 {visibleShares.map((session) => {
                   const presenter = session.requesterId;
@@ -1981,7 +2446,7 @@ export default function ChatPage() {
                   )}
 
                   <div className="space-y-3">
-                    {messages.map((message) => {
+                    {visibleMessages.map((message) => {
                       const sender = message.senderId;
                       const mine = String(sender?._id) === String(user?._id);
                       const key = dayKey(message.createdAt);
@@ -2032,7 +2497,8 @@ export default function ChatPage() {
                             </div>
                           )}
                           <div
-                            className={`flex items-center gap-2 ${mine ? 'justify-end' : 'justify-start'} ${
+                            id={`msg-${message._id}`}
+                            className={`group flex items-center gap-2 ${mine ? 'justify-end' : 'justify-start'} ${
                               selectMode ? 'cursor-pointer' : ''
                             }`}
                             onClick={selectMode ? () => toggleMessageSelected(message._id) : undefined}
@@ -2097,8 +2563,47 @@ export default function ChatPage() {
                               )}
                               <span className="mt-0.5 flex items-center gap-1 px-1 text-[10px] text-slate-400">
                                 {messageStamp(message.createdAt)}
+                                {message.favorite && (
+                                  <Star size={10} className="fill-amber-400 text-amber-400" aria-label="Starred" />
+                                )}
+                                {message.pinned && <Pin size={10} className="text-slate-400" aria-label="Pinned" />}
                                 {mine && <Check size={11} className="text-teal-600" />}
                               </span>
+                              {!selectMode && (
+                                <div
+                                  className={`mt-0.5 flex items-center gap-0.5 px-1 opacity-0 transition group-hover:opacity-100 ${
+                                    mine ? 'justify-end' : 'justify-start'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={(event) => { event.stopPropagation(); toggleMessageFavorite(message); }}
+                                    className={`rounded-md p-1 transition hover:bg-slate-100 ${message.favorite ? 'text-amber-500' : 'text-slate-400'}`}
+                                    title={message.favorite ? 'Remove star' : 'Star message'}
+                                    aria-label="Star message"
+                                  >
+                                    <Star size={12} fill={message.favorite ? 'currentColor' : 'none'} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(event) => { event.stopPropagation(); toggleMessagePin(message); }}
+                                    className={`rounded-md p-1 transition hover:bg-slate-100 ${message.pinned ? 'text-teal-600' : 'text-slate-400'}`}
+                                    title={message.pinned ? 'Unpin message' : 'Pin message'}
+                                    aria-label="Pin message"
+                                  >
+                                    <Pin size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(event) => { event.stopPropagation(); openForward([message._id]); }}
+                                    className="rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+                                    title="Forward message"
+                                    aria-label="Forward message"
+                                  >
+                                    <Forward size={12} />
+                                  </button>
+                                </div>
+                              )}
                             </div>
                             {mine && <Avatar name={user?.name} src={user?.profilePhoto} size="h-8 w-8" />}
                             {selectMode && mine && (
@@ -2125,6 +2630,24 @@ export default function ChatPage() {
                       {selectedIds.size} selected
                     </p>
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={bulkStarSelected}
+                        disabled={!selectedIds.size || deletingMessages}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        title="Star selected messages"
+                      >
+                        <Star size={13} /> Star
+                      </button>
+                      <button
+                        type="button"
+                        onClick={bulkForwardSelected}
+                        disabled={!selectedIds.size || deletingMessages}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        title="Forward selected messages"
+                      >
+                        <Forward size={13} /> Forward
+                      </button>
                       <button
                         type="button"
                         onClick={toggleSelectMode}
@@ -2287,6 +2810,46 @@ export default function ChatPage() {
                     />
                   </div>
                 </form>
+
+                {infoOpen && (
+                  <ChatInfoDrawer
+                    info={infoData}
+                    loading={infoLoading}
+                    users={users}
+                    currentUserId={user?._id}
+                    onClose={() => setInfoOpen(false)}
+                    onManageGroup={
+                      activeRoom.type === 'group'
+                        ? () => {
+                            setInfoOpen(false);
+                            openModal({ type: 'group', room: activeRoom });
+                          }
+                        : undefined
+                    }
+                    onUpdateMembers={activeRoom.type === 'group' ? updateGroupMembers : undefined}
+                    onExport={exportChat}
+                    onClear={() => {
+                      setInfoOpen(false);
+                      setConfirmAction('clear');
+                    }}
+                    onDeleteChat={() => {
+                      setInfoOpen(false);
+                      setConfirmAction('deleteChat');
+                    }}
+                    onExitGroup={
+                      activeRoom.type === 'group'
+                        ? () => {
+                            setInfoOpen(false);
+                            setConfirmAction('exitGroup');
+                          }
+                        : undefined
+                    }
+                    onToggleFavorite={toggleRoomFavorite}
+                    onSetList={setRoomList}
+                    onSetDisappear={() => setDisappearOpen(true)}
+                    busy={roomBusy}
+                  />
+                )}
               </>
             ) : (
               <div className="grid flex-1 place-items-center">
@@ -2354,6 +2917,143 @@ export default function ChatPage() {
         />
       )}
 
+      {forwardIds !== null && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4" onClick={() => !forwarding && setForwardIds(null)}>
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-sm font-bold text-slate-900">
+              Forward {forwardIds.length} message{forwardIds.length === 1 ? '' : 's'} to
+            </h3>
+            <div className="mt-3 max-h-64 space-y-1 overflow-y-auto">
+              {rooms.map((room) => (
+                <button
+                  key={room._id}
+                  type="button"
+                  onClick={() => setForwardTarget(room._id)}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition ${
+                    forwardTarget === room._id ? 'bg-teal-50 ring-1 ring-teal-500' : 'hover:bg-slate-50'
+                  }`}
+                >
+                  {roomIcon(room)}
+                  <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{roomTitle(room)}</span>
+                  {forwardTarget === room._id && <Check size={15} className="text-teal-600" />}
+                </button>
+              ))}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setForwardIds(null)} className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={sendForward}
+                disabled={!forwardTarget || forwarding}
+                className="rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-teal-800 disabled:opacity-50"
+              >
+                {forwarding ? 'Forwarding…' : 'Forward'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {disappearOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4" onClick={() => !roomBusy && setDisappearOpen(false)}>
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-9 w-9 place-items-center rounded-full bg-slate-100 text-slate-500">
+                <TimerOff size={16} />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Disappearing messages</h3>
+                <p className="text-[11px] text-slate-400">Messages vanish for you after the selected time.</p>
+              </div>
+            </div>
+            <div className="mt-4 space-y-1.5">
+              {[
+                { hours: 0, label: 'Off', hint: 'Keep all messages' },
+                { hours: 24, label: '24 hours', hint: 'Delete a day after sending' },
+                { hours: 168, label: '7 days', hint: 'Delete a week after sending' },
+                { hours: 720, label: '30 days', hint: 'Delete a month after sending' },
+              ].map((option) => (
+                <button
+                  key={option.hours}
+                  type="button"
+                  onClick={() => setDisappearHours(option.hours)}
+                  disabled={roomBusy}
+                  className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-sm transition ${
+                    (activeRoom?.state?.disappearHours || 0) === option.hours
+                      ? 'border-teal-500 bg-teal-50 font-semibold text-teal-800'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span>{option.label}</span>
+                  <span className="text-[10px] text-slate-400">{option.hint}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {listOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4" onClick={() => !roomBusy && setListOpen(false)}>
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-9 w-9 place-items-center rounded-full bg-teal-50 text-teal-600">
+                <ListPlus size={16} />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Add to list</h3>
+                <p className="text-[11px] text-slate-400">Tag this chat to find it later.</p>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-1.5">
+              {['Work', 'Personal', 'Important', 'Follow up', 'Clients'].map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setRoomList(tag === activeRoom?.state?.listTag ? '' : tag)}
+                  disabled={roomBusy}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset transition ${
+                    activeRoom?.state?.listTag === tag
+                      ? 'bg-teal-600 text-white ring-teal-600'
+                      : 'bg-white text-slate-600 ring-slate-200 hover:ring-teal-400'
+                  }`}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 flex gap-2">
+              <input
+                className={inputClass}
+                placeholder="Custom tag…"
+                value={customListTag}
+                onChange={(e) => setCustomListTag(e.target.value)}
+              />
+              <button
+                type="button"
+                className="rounded-xl bg-teal-700 px-3.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                disabled={!customListTag.trim() || roomBusy}
+                onClick={() => setRoomList(customListTag.trim())}
+              >
+                Set
+              </button>
+            </div>
+            {activeRoom?.state?.listTag && (
+              <button
+                type="button"
+                onClick={() => setRoomList('')}
+                disabled={roomBusy}
+                className="mt-3 text-[11px] font-semibold text-rose-500 hover:underline"
+              >
+                Remove from list
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {confirmAction && (
         <div
           className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4"
@@ -2365,17 +3065,11 @@ export default function ChatPage() {
           >
             <div className="flex items-start gap-3">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-rose-100 text-rose-600">
-                <Trash2 size={18} />
+                {confirmAction === 'exitGroup' ? <LogOut size={18} /> : <Trash2 size={18} />}
               </span>
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-slate-900">
-                  {confirmAction === 'clear' ? 'Clear this chat?' : 'Delete selected messages?'}
-                </h3>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  {confirmAction === 'clear'
-                    ? 'This permanently removes every message in this conversation for all members. The chat itself stays active.'
-                    : `This permanently deletes ${selectedIds.size} selected message${selectedIds.size === 1 ? '' : 's'} for all members.`}
-                </p>
+                <h3 className="text-sm font-bold text-slate-900">{confirmCopy.title}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">{confirmCopy.body}</p>
               </div>
             </div>
             <div className="mt-4 flex justify-end gap-2">
@@ -2389,16 +3083,18 @@ export default function ChatPage() {
               </button>
               <button
                 type="button"
-                onClick={confirmAction === 'clear' ? clearRoomMessages : deleteSelectedMessages}
+                onClick={runConfirmAction}
                 disabled={deletingMessages}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
               >
                 {deletingMessages ? (
                   <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                ) : confirmAction === 'exitGroup' ? (
+                  <LogOut size={13} />
                 ) : (
                   <Trash2 size={13} />
                 )}
-                {confirmAction === 'clear' ? 'Clear chat' : 'Delete'}
+                {confirmCopy.confirm}
               </button>
             </div>
           </div>

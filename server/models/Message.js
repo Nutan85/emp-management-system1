@@ -80,6 +80,8 @@ const messageSchema = new mongoose.Schema(
     poll: { type: pollSchema, default: undefined },
     event: { type: eventSchema, default: undefined },
     sticker: { type: String, default: '', trim: true },
+    favoritedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+    pinnedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   },
   { timestamps: true }
 );

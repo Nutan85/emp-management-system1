@@ -1,6 +1,7 @@
 import fs from 'fs';
 import mongoose from 'mongoose';
 import { Router } from 'express';
+import ChatMemberState from '../models/ChatMemberState.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import ScreenShareRequest from '../models/ScreenShareRequest.js';
@@ -147,20 +148,58 @@ function discardUpload(req) {
   if (req.file?.path) fs.rmSync(req.file.path, { force: true });
 }
 
-async function loadMessages(roomId, afterParam) {
+async function loadMessages(roomId, afterParam, userId) {
   const after = afterParam ? new Date(afterParam) : null;
   if (after && Number.isNaN(after.getTime())) throw httpError(400, 'Invalid after timestamp');
-  if (after) {
-    return Message.find({ roomId, updatedAt: { $gt: after } })
+
+  const state = userId
+    ? await ChatMemberState.findOne({ userId, roomId }).select('disappearHours').lean()
+    : null;
+  const disappearCutoff =
+    state?.disappearHours > 0 ? new Date(Date.now() - state.disappearHours * 3600 * 1000) : null;
+
+  const filter = { roomId };
+  if (after) filter.updatedAt = { $gt: after };
+  if (disappearCutoff) {
+    filter.createdAt = { $gte: disappearCutoff };
+    if (after && after < disappearCutoff) filter.updatedAt = { $gt: disappearCutoff };
+  }
+
+  let messages;
+  if (after && !disappearCutoff) {
+    messages = await Message.find(filter)
       .sort({ updatedAt: 1 })
       .limit(200)
       .populate('senderId', SENDER_FIELDS);
+  } else {
+    messages = await Message.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .populate('senderId', SENDER_FIELDS);
+    messages.reverse();
   }
-  const messages = await Message.find({ roomId })
-    .sort({ createdAt: -1 })
-    .limit(100)
-    .populate('senderId', SENDER_FIELDS);
-  return messages.reverse();
+
+  if (!userId || !messages.length) return messages;
+  const flags = await Message.find({
+    _id: { $in: messages.map((message) => message._id) },
+    $or: [{ favoritedBy: userId }, { pinnedBy: userId }],
+  })
+    .select('_id favoritedBy pinnedBy')
+    .lean();
+  const flagMap = new Map(
+    flags.map((flag) => [
+      String(flag._id),
+      {
+        favorite: (flag.favoritedBy || []).some((id) => String(id) === String(userId)),
+        pinned: (flag.pinnedBy || []).some((id) => String(id) === String(userId)),
+      },
+    ])
+  );
+  return messages.map((message) => {
+    const obj = typeof message.toObject === 'function' ? message.toObject() : { ...message };
+    const flag = flagMap.get(String(obj._id)) || {};
+    return { ...obj, favorite: Boolean(flag.favorite), pinned: Boolean(flag.pinned) };
+  });
 }
 
 function parsePollOptions(value) {
@@ -281,6 +320,11 @@ async function buildMessage(req, roomId) {
 
   const created = await Message.create(payload);
   await Conversation.updateOne({ _id: roomId }, { $set: { lastMessageAt: created.createdAt } });
+  // A fresh message un-hides the conversation for members who archived it.
+  await ChatMemberState.updateMany(
+    { roomId, hidden: true },
+    { $set: { hidden: false } }
+  ).catch(() => {});
   return Message.findById(created._id).populate('senderId', SENDER_FIELDS);
 }
 
@@ -353,7 +397,25 @@ router.get('/rooms', async (req, res, next) => {
         .sort({ lastMessageAt: -1, updatedAt: -1 }),
     ]);
     const all = [orgRoom, ...rooms].filter(Boolean);
-    const payload = await Promise.all(all.map((room) => serializeRoom(room)));
+    const states = await ChatMemberState.find({ userId: req.user.id }).lean();
+    const stateMap = new Map(states.map((state) => [String(state.roomId), state]));
+    const payload = await Promise.all(
+      all
+        .filter((room) => room.type === 'organization' || !stateMap.get(String(room._id))?.hidden)
+        .map(async (room) => {
+          const serialized = await serializeRoom(room);
+          const state = stateMap.get(String(room._id));
+          if (state) {
+            serialized.state = {
+              hidden: state.hidden,
+              favorite: state.favorite,
+              listTag: state.listTag || '',
+              disappearHours: state.disappearHours || 0,
+            };
+          }
+          return serialized;
+        })
+    );
     res.json({ rooms: payload });
   } catch (error) {
     next(error);
@@ -383,7 +445,17 @@ router.post('/rooms', async (req, res, next) => {
 router.get('/rooms/:id', async (req, res, next) => {
   try {
     const room = await findAccessibleRoom(req.params.id, req.user.id);
-    res.json({ room: await serializeRoom(room) });
+    const serialized = await serializeRoom(room);
+    const state = await ChatMemberState.findOne({ userId: req.user.id, roomId: room._id }).lean();
+    if (state) {
+      serialized.state = {
+        hidden: state.hidden,
+        favorite: state.favorite,
+        listTag: state.listTag || '',
+        disappearHours: state.disappearHours || 0,
+      };
+    }
+    res.json({ room: serialized });
   } catch (error) {
     next(error);
   }
@@ -415,7 +487,7 @@ router.patch('/rooms/:id', async (req, res, next) => {
 router.get('/rooms/:id/messages', async (req, res, next) => {
   try {
     const room = await findAccessibleRoom(req.params.id, req.user.id);
-    res.json({ messages: await loadMessages(room._id, req.query.after) });
+    res.json({ messages: await loadMessages(room._id, req.query.after, req.user.id) });
   } catch (error) {
     next(error);
   }
@@ -703,11 +775,224 @@ router.get('/screen-share/signals', async (req, res, next) => {
   }
 });
 
+// ---- Per-message favorite / pin / forward ----
+
+async function findMessageInAccessibleRoom(id, userId) {
+  if (!mongoose.isValidObjectId(id)) throw httpError(400, 'Invalid message id');
+  const message = await Message.findById(id);
+  if (!message) throw httpError(404, 'Message not found');
+  await findAccessibleRoom(message.roomId, userId);
+  return message;
+}
+
+async function toggleMessageFlag(req, res, next, field) {
+  try {
+    const message = await findMessageInAccessibleRoom(req.params.id, req.user.id);
+    const enable = req.body?.[field] !== false;
+    await Message.updateOne(
+      { _id: message._id },
+      enable
+        ? { $addToSet: { [field]: req.user.id } }
+        : { $pull: { [field]: req.user.id } }
+    );
+    const populated = await Message.findById(message._id).populate('senderId', SENDER_FIELDS).lean();
+    const ids = populated[field] || [];
+    res.json({
+      message: {
+        ...populated,
+        favorite: field === 'favoritedBy' && ids.some((id) => String(id) === String(req.user.id)),
+        pinned: field === 'pinnedBy' && ids.some((id) => String(id) === String(req.user.id)),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+router.patch('/messages/:id/favorite', (req, res, next) =>
+  toggleMessageFlag(req, res, next, 'favoritedBy')
+);
+router.patch('/messages/:id/pin', (req, res, next) =>
+  toggleMessageFlag(req, res, next, 'pinnedBy')
+);
+
+const FORWARDABLE_TYPES = ['text', 'image', 'video', 'audio', 'document', 'location', 'contact', 'poll', 'event', 'sticker'];
+
+router.post('/messages/forward', async (req, res, next) => {
+  try {
+    const target = await findAccessibleRoom(req.body?.roomId, req.user.id);
+    const ids = Array.isArray(req.body?.messageIds) ? req.body.messageIds : [];
+    const validIds = [...new Set(ids.filter((id) => mongoose.isValidObjectId(String(id))))].slice(0, 20);
+    if (!validIds.length) throw httpError(400, 'Select at least one message to forward');
+
+    const sources = await Message.find({ _id: { $in: validIds } });
+    const forwarded = [];
+    for (const source of sources) {
+      await findAccessibleRoom(source.roomId, req.user.id);
+      if (!FORWARDABLE_TYPES.includes(source.type)) continue;
+      const copy = await Message.create({
+        roomId: target._id,
+        senderId: req.user.id,
+        type: source.type,
+        text: source.text,
+        mediaUrl: source.mediaUrl,
+        mediaMime: source.mediaMime,
+        mediaName: source.mediaName,
+        mediaSize: source.mediaSize,
+        location: source.location,
+        contact: source.contact,
+        poll: source.type === 'poll' ? { question: source.poll?.question, options: (source.poll?.options || []).map((o) => ({ text: o.text, votes: [] })) } : undefined,
+        event: source.event,
+        sticker: source.sticker,
+      });
+      forwarded.push(copy);
+    }
+    if (!forwarded.length) throw httpError(400, 'None of the selected messages can be forwarded');
+    await Conversation.updateOne(
+      { _id: target._id },
+      { $set: { lastMessageAt: forwarded[forwarded.length - 1].createdAt } }
+    );
+    await ChatMemberState.updateMany({ roomId: target._id, hidden: true }, { $set: { hidden: false } }).catch(() => {});
+    const populated = await Message.find({ _id: { $in: forwarded.map((m) => m._id) } })
+      .sort({ createdAt: 1 })
+      .populate('senderId', SENDER_FIELDS);
+    res.status(201).json({ messages: populated, roomId: target._id });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ---- Per-user conversation state (favourite, list tag, disappearing, hide) ----
+
+const DISAPPEAR_OPTIONS = [0, 24, 168, 720];
+
+router.put('/rooms/:id/state', async (req, res, next) => {
+  try {
+    const room = await findAccessibleRoom(req.params.id, req.user.id);
+    const update = {};
+    if (req.body.hidden !== undefined) update.hidden = room.type === 'organization' ? false : Boolean(req.body.hidden);
+    if (req.body.favorite !== undefined) update.favorite = Boolean(req.body.favorite);
+    if (req.body.listTag !== undefined) update.listTag = cleanText(req.body.listTag, 40);
+    if (req.body.disappearHours !== undefined) {
+      const hours = Number(req.body.disappearHours);
+      if (!DISAPPEAR_OPTIONS.includes(hours)) throw httpError(400, 'Invalid disappearing message duration');
+      update.disappearHours = hours;
+    }
+    if (!Object.keys(update).length) throw httpError(400, 'Nothing to update');
+    const state = await ChatMemberState.findOneAndUpdate(
+      { userId: req.user.id, roomId: room._id },
+      { $set: update },
+      { upsert: true, new: true }
+    );
+    res.json({
+      state: {
+        hidden: state.hidden,
+        favorite: state.favorite,
+        listTag: state.listTag || '',
+        disappearHours: state.disappearHours || 0,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/rooms/:id/exit', async (req, res, next) => {
+  try {
+    const room = await findAccessibleRoom(req.params.id, req.user.id);
+    if (room.type !== 'group') throw httpError(400, 'Only group chats can be exited');
+    const remaining = (room.members || []).filter((member) => String(member._id || member) !== String(req.user.id));
+    if (!remaining.length) throw httpError(400, 'You are the last member of this group');
+    await Conversation.updateOne({ _id: room._id }, { $set: { members: remaining } });
+    await ChatMemberState.deleteOne({ userId: req.user.id, roomId: room._id }).catch(() => {});
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ---- Info drawer payload: members, media, links, docs, starred ----
+
+const URL_RE = /https?:\/\/[^\s<>)"']+/g;
+
+router.get('/rooms/:id/info', async (req, res, next) => {
+  try {
+    const room = await findAccessibleRoom(req.params.id, req.user.id);
+    const memberIds = (room.members || []).map((member) => member._id || member);
+    const [members, media, texts, starred] = await Promise.all([
+      memberIds.length
+        ? User.find({ _id: { $in: memberIds } })
+            .select('name role designation department phone email profilePhoto employeeCode employeeId')
+            .sort({ name: 1 })
+            .lean()
+        : Promise.resolve([]),
+      Message.find({ roomId: room._id, mediaUrl: { $nin: ['', null] } })
+        .sort({ createdAt: -1 })
+        .limit(60)
+        .populate('senderId', 'name')
+        .select('type text mediaUrl mediaMime mediaName mediaSize createdAt senderId')
+        .lean(),
+      Message.find({ roomId: room._id })
+        .sort({ createdAt: -1 })
+        .limit(300)
+        .populate('senderId', 'name')
+        .select('type text mediaName mediaUrl createdAt senderId')
+        .lean(),
+      Message.find({ roomId: room._id, favoritedBy: req.user.id })
+        .sort({ createdAt: -1 })
+        .limit(60)
+        .populate('senderId', SENDER_FIELDS)
+        .lean(),
+    ]);
+
+    const links = [];
+    const seen = new Set();
+    const docs = [];
+    for (const message of texts) {
+      if (message.type === 'document' && message.mediaUrl) {
+        docs.push({
+          _id: message._id,
+          name: message.mediaName || 'Document',
+          mediaUrl: message.mediaUrl,
+          createdAt: message.createdAt,
+          senderName: message.senderId?.name || 'Member',
+        });
+      }
+      const matches = String(message.text || '').match(URL_RE) || [];
+      for (const url of matches) {
+        const clean = url.replace(/[.,;:!?)\]]+$/, '');
+        if (seen.has(clean) || links.length >= 30) continue;
+        seen.add(clean);
+        links.push({
+          url: clean,
+          text: String(message.text || '').slice(0, 120),
+          senderName: message.senderId?.name || 'Member',
+          createdAt: message.createdAt,
+        });
+      }
+    }
+
+    const serialized = await serializeRoom(room);
+    const state = await ChatMemberState.findOne({ userId: req.user.id, roomId: room._id }).lean();
+    if (state) {
+      serialized.state = {
+        hidden: state.hidden,
+        favorite: state.favorite,
+        listTag: state.listTag || '',
+        disappearHours: state.disappearHours || 0,
+      };
+    }
+    res.json({ room: serialized, members, media, docs, links, starred });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Legacy organization-channel endpoints, kept so older clients continue to work.
 router.get('/', async (req, res, next) => {
   try {
     const room = await ensureOrganizationRoom();
-    res.json({ messages: await loadMessages(room._id, req.query.after) });
+    res.json({ messages: await loadMessages(room._id, req.query.after, req.user.id) });
   } catch (error) {
     next(error);
   }
