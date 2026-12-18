@@ -480,7 +480,8 @@ export default function ChatPage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [forwardIds, setForwardIds] = useState(null);
-  const [forwardTarget, setForwardTarget] = useState('');
+  const [forwardTargets, setForwardTargets] = useState([]);
+  const [forwardQuery, setForwardQuery] = useState('');
   const [forwarding, setForwarding] = useState(false);
   const [disappearOpen, setDisappearOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
@@ -589,6 +590,7 @@ export default function ChatPage() {
     setSearchOpen(false);
     setSearchQuery('');
     setForwardIds(null);
+    setForwardQuery('');
     setDisappearOpen(false);
     setListOpen(false);
 
@@ -1660,21 +1662,32 @@ export default function ChatPage() {
 
   function openForward(ids) {
     setForwardIds(ids);
-    setForwardTarget(activeId || '');
+    setForwardTargets([]);
+    setForwardQuery('');
+  }
+
+  function toggleForwardTarget(key) {
+    setForwardTargets((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    );
   }
 
   async function sendForward() {
-    if (!forwardTarget || !forwardIds?.length || forwarding) return;
+    if (!forwardTargets.length || !forwardIds?.length || forwarding) return;
     setForwarding(true);
     try {
+      const roomIds = forwardTargets.filter((key) => key.startsWith('room:')).map((key) => key.slice(5));
+      const userIds = forwardTargets.filter((key) => key.startsWith('user:')).map((key) => key.slice(5));
       const data = await api('/chat/messages/forward', {
         method: 'POST',
-        body: { messageIds: forwardIds, roomId: forwardTarget },
+        body: { messageIds: forwardIds, roomIds, userIds },
       });
-      if (String(forwardTarget) === String(activeId)) {
+      const targetRoomIds = new Set((data.roomIds || []).map(String));
+      if (targetRoomIds.has(String(activeId))) {
         setMessages((prev) => mergeMessages(prev, data.messages || []));
       }
       setForwardIds(null);
+      setForwardTargets([]);
       loadRooms({ silent: true });
     } catch (err) {
       setError(err.message);
@@ -2917,44 +2930,143 @@ export default function ChatPage() {
         />
       )}
 
-      {forwardIds !== null && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4" onClick={() => !forwarding && setForwardIds(null)}>
-          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-sm font-bold text-slate-900">
-              Forward {forwardIds.length} message{forwardIds.length === 1 ? '' : 's'} to
-            </h3>
-            <div className="mt-3 max-h-64 space-y-1 overflow-y-auto">
-              {rooms.map((room) => (
-                <button
-                  key={room._id}
-                  type="button"
-                  onClick={() => setForwardTarget(room._id)}
-                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition ${
-                    forwardTarget === room._id ? 'bg-teal-50 ring-1 ring-teal-500' : 'hover:bg-slate-50'
-                  }`}
-                >
-                  {roomIcon(room)}
-                  <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{roomTitle(room)}</span>
-                  {forwardTarget === room._id && <Check size={15} className="text-teal-600" />}
+      {forwardIds !== null && (() => {
+        const needle = forwardQuery.trim().toLowerCase();
+        const orgRoom = rooms.find((room) => room.type === 'organization');
+        const groupRooms = rooms.filter((room) => room.type === 'group');
+        const matches = (text) => !needle || text.toLowerCase().includes(needle);
+        const filteredGroups = groupRooms.filter((room) =>
+          matches(`${roomTitle(room)} ${room.description || ''}`),
+        );
+        const filteredPeople = users.filter((person) =>
+          matches(
+            [person.name, person.role, person.designation, person.department, person.branch, person.employeeCode || person.employeeId]
+              .filter(Boolean)
+              .join(' '),
+          ),
+        );
+        const showOrg = orgRoom && matches(`${roomTitle(orgRoom)} organization company`);
+        const renderRoomRow = (room) => {
+          const key = `room:${room._id}`;
+          const selected = forwardTargets.includes(key);
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => toggleForwardTarget(key)}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition ${
+                selected ? 'bg-teal-50 ring-1 ring-teal-500' : 'hover:bg-slate-50'
+              }`}
+            >
+              <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border transition ${
+                selected ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-transparent'
+              }`}>
+                <Check size={12} strokeWidth={3} />
+              </span>
+              {roomIcon(room)}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-slate-700">{roomTitle(room)}</span>
+                <span className="block truncate text-[10px] text-slate-400">
+                  {room.type === 'group' ? `Group · ${(room.members || []).length} members` : 'Company-wide channel'}
+                </span>
+              </span>
+            </button>
+          );
+        };
+        const renderPersonRow = (person) => {
+          const key = `user:${person._id}`;
+          const selected = forwardTargets.includes(key);
+          const subtitle = [person.role, person.department, person.branch].filter(Boolean).join(' · ');
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => toggleForwardTarget(key)}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition ${
+                selected ? 'bg-teal-50 ring-1 ring-teal-500' : 'hover:bg-slate-50'
+              }`}
+            >
+              <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border transition ${
+                selected ? 'border-teal-600 bg-teal-600 text-white' : 'border-slate-300 bg-white text-transparent'
+              }`}>
+                <Check size={12} strokeWidth={3} />
+              </span>
+              <Avatar name={person.name} src={person.profilePhoto} size="h-8 w-8" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium text-slate-700">{person.name}</span>
+                <span className="block truncate text-[10px] capitalize text-slate-400">{subtitle}</span>
+              </span>
+              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-500">
+                {person.role}
+              </span>
+            </button>
+          );
+        };
+        return (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4" onClick={() => !forwarding && setForwardIds(null)}>
+            <div className="flex max-h-[85vh] w-full max-w-md flex-col rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <div className="border-b border-slate-100 p-4 pb-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Forward {forwardIds.length} message{forwardIds.length === 1 ? '' : 's'}
+                  </h3>
+                  {forwardTargets.length > 0 && (
+                    <span className="rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                      {forwardTargets.length} selected
+                    </span>
+                  )}
+                </div>
+                <div className="relative mt-2.5">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    autoFocus
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm outline-none focus:border-teal-500 focus:bg-white"
+                    placeholder="Search groups, people, role, department…"
+                    value={forwardQuery}
+                    onChange={(e) => setForwardQuery(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="flex-1 space-y-3 overflow-y-auto p-3">
+                {showOrg && (
+                  <div>
+                    <p className="px-1 pb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">Chats</p>
+                    {renderRoomRow(orgRoom)}
+                  </div>
+                )}
+                {filteredGroups.length > 0 && (
+                  <div>
+                    <p className="px-1 pb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">Groups</p>
+                    <div className="space-y-0.5">{filteredGroups.map(renderRoomRow)}</div>
+                  </div>
+                )}
+                {filteredPeople.length > 0 && (
+                  <div>
+                    <p className="px-1 pb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">People</p>
+                    <div className="space-y-0.5">{filteredPeople.map(renderPersonRow)}</div>
+                  </div>
+                )}
+                {!showOrg && !filteredGroups.length && !filteredPeople.length && (
+                  <p className="py-8 text-center text-xs text-slate-400">No chats or people match your search.</p>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-100 p-3">
+                <button type="button" onClick={() => setForwardIds(null)} className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                  Cancel
                 </button>
-              ))}
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setForwardIds(null)} className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={sendForward}
-                disabled={!forwardTarget || forwarding}
-                className="rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-teal-800 disabled:opacity-50"
-              >
-                {forwarding ? 'Forwarding…' : 'Forward'}
-              </button>
+                <button
+                  type="button"
+                  onClick={sendForward}
+                  disabled={!forwardTargets.length || forwarding}
+                  className="rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {forwarding ? 'Forwarding…' : `Forward${forwardTargets.length ? ` (${forwardTargets.length})` : ''}`}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {disappearOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4" onClick={() => !roomBusy && setDisappearOpen(false)}>

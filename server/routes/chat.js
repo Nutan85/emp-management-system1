@@ -346,13 +346,34 @@ router.get('/users', async (req, res, next) => {
       ];
     }
     const users = await User.find(filter)
-      .select(`${SENDER_FIELDS} email department phone status`)
+      .select(`${SENDER_FIELDS} email department phone branch status`)
       .sort({ name: 1 });
     res.json({ users: users.filter((person) => String(person._id) !== String(req.user.id)) });
   } catch (error) {
     next(error);
   }
 });
+
+async function ensureDirectRoom(ownerId, targetId) {
+  const pair = [String(ownerId), String(targetId)].sort();
+  const roomKey = `direct:${pair.join(':')}`;
+  let room = await Conversation.findOne({ roomKey });
+  if (!room) {
+    try {
+      room = await Conversation.create({
+        type: 'direct',
+        name: '',
+        roomKey,
+        createdBy: ownerId,
+        members: pair,
+      });
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      room = await Conversation.findOne({ roomKey });
+    }
+  }
+  return room;
+}
 
 router.post('/direct', async (req, res, next) => {
   try {
@@ -361,27 +382,9 @@ router.post('/direct', async (req, res, next) => {
     if (targetId === String(req.user.id)) throw httpError(400, 'You cannot start a direct chat with yourself');
     const target = await User.findOne({ _id: targetId, role: { $in: STAFF_ROLES } }).select('_id');
     if (!target) throw httpError(404, 'Colleague not found');
-    const pair = [String(req.user.id), String(target._id)].sort();
-    const roomKey = `direct:${pair.join(':')}`;
-    let room = await Conversation.findOne({ roomKey });
-    let created = false;
-    if (!room) {
-      try {
-        room = await Conversation.create({
-          type: 'direct',
-          name: '',
-          roomKey,
-          createdBy: req.user.id,
-          members: pair,
-        });
-        created = true;
-      } catch (error) {
-        if (error?.code !== 11000) throw error;
-        room = await Conversation.findOne({ roomKey });
-      }
-    }
+    const room = await ensureDirectRoom(req.user.id, targetId);
     const populated = await fetchPopulatedRoom(room._id);
-    res.status(created ? 201 : 200).json({ room: await serializeRoom(populated) });
+    res.json({ room: await serializeRoom(populated) });
   } catch (error) {
     next(error);
   }
@@ -820,43 +823,97 @@ const FORWARDABLE_TYPES = ['text', 'image', 'video', 'audio', 'document', 'locat
 
 router.post('/messages/forward', async (req, res, next) => {
   try {
-    const target = await findAccessibleRoom(req.body?.roomId, req.user.id);
+    const roomIds = Array.isArray(req.body?.roomIds) ? req.body.roomIds : [];
+    const userIds = Array.isArray(req.body?.userIds) ? req.body.userIds : [];
+    const singleRoom = req.body?.roomId ? [req.body.roomId] : [];
+    const targets = [...new Set([...singleRoom, ...roomIds])].slice(0, 20);
+    const people = [...new Set(userIds.filter((id) => mongoose.isValidObjectId(String(id))))]
+      .filter((id) => String(id) !== String(req.user.id))
+      .slice(0, 20);
+    if (!targets.length && !people.length) {
+      throw httpError(400, 'Choose at least one chat or colleague to forward to');
+    }
+
+    // Resolve group/room targets and create direct rooms for people on demand.
+    const targetRooms = [];
+    for (const id of targets) {
+      targetRooms.push(await findAccessibleRoom(id, req.user.id));
+    }
+    for (const id of people) {
+      const target = await User.findOne({ _id: id, role: { $in: STAFF_ROLES } }).select('_id');
+      if (!target) continue;
+      const room = await ensureDirectRoom(req.user.id, id);
+      targetRooms.push(await fetchPopulatedRoom(room._id));
+    }
+    const seenRooms = new Set();
+    const uniqueRooms = targetRooms.filter((room) => {
+      const key = String(room._id);
+      if (seenRooms.has(key)) return false;
+      seenRooms.add(key);
+      return true;
+    });
+    if (!uniqueRooms.length) throw httpError(400, 'No valid forward targets');
+
     const ids = Array.isArray(req.body?.messageIds) ? req.body.messageIds : [];
     const validIds = [...new Set(ids.filter((id) => mongoose.isValidObjectId(String(id))))].slice(0, 20);
     if (!validIds.length) throw httpError(400, 'Select at least one message to forward');
 
     const sources = await Message.find({ _id: { $in: validIds } });
     const forwarded = [];
+    const copies = [];
     for (const source of sources) {
       await findAccessibleRoom(source.roomId, req.user.id);
       if (!FORWARDABLE_TYPES.includes(source.type)) continue;
-      const copy = await Message.create({
-        roomId: target._id,
-        senderId: req.user.id,
-        type: source.type,
-        text: source.text,
-        mediaUrl: source.mediaUrl,
-        mediaMime: source.mediaMime,
-        mediaName: source.mediaName,
-        mediaSize: source.mediaSize,
-        location: source.location,
-        contact: source.contact,
-        poll: source.type === 'poll' ? { question: source.poll?.question, options: (source.poll?.options || []).map((o) => ({ text: o.text, votes: [] })) } : undefined,
-        event: source.event,
-        sticker: source.sticker,
-      });
-      forwarded.push(copy);
+      for (const room of uniqueRooms) {
+        copies.push({
+          roomId: room._id,
+          senderId: req.user.id,
+          type: source.type,
+          text: source.text,
+          mediaUrl: source.mediaUrl,
+          mediaMime: source.mediaMime,
+          mediaName: source.mediaName,
+          mediaSize: source.mediaSize,
+          location: source.location,
+          contact: source.contact,
+          poll:
+            source.type === 'poll'
+              ? {
+                  question: source.poll?.question,
+                  options: (source.poll?.options || []).map((o) => ({ text: o.text, votes: [] })),
+                }
+              : undefined,
+          event: source.event,
+          sticker: source.sticker,
+        });
+      }
     }
-    if (!forwarded.length) throw httpError(400, 'None of the selected messages can be forwarded');
-    await Conversation.updateOne(
-      { _id: target._id },
-      { $set: { lastMessageAt: forwarded[forwarded.length - 1].createdAt } }
+    if (!copies.length) throw httpError(400, 'None of the selected messages can be forwarded');
+    const created = await Message.insertMany(copies);
+    forwarded.push(...created);
+    const lastByRoom = new Map();
+    for (const copy of created) {
+      const key = String(copy.roomId);
+      const existing = lastByRoom.get(key);
+      if (!existing || copy.createdAt > existing) lastByRoom.set(key, copy.createdAt);
+    }
+    await Promise.all(
+      [...lastByRoom.entries()].map(([roomId, lastMessageAt]) =>
+        Conversation.updateOne({ _id: roomId }, { $set: { lastMessageAt } })
+      )
     );
-    await ChatMemberState.updateMany({ roomId: target._id, hidden: true }, { $set: { hidden: false } }).catch(() => {});
-    const populated = await Message.find({ _id: { $in: forwarded.map((m) => m._id) } })
+    await ChatMemberState.updateMany(
+      { roomId: { $in: [...lastByRoom.keys()] }, hidden: true },
+      { $set: { hidden: false } }
+    ).catch(() => {});
+    const populated = await Message.find({ _id: { $in: created.map((m) => m._id) } })
       .sort({ createdAt: 1 })
       .populate('senderId', SENDER_FIELDS);
-    res.status(201).json({ messages: populated, roomId: target._id });
+    res.status(201).json({
+      messages: populated,
+      roomIds: uniqueRooms.map((room) => room._id),
+      count: created.length,
+    });
   } catch (error) {
     next(error);
   }
