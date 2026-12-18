@@ -96,9 +96,11 @@ function parseSolutions(value) {
 }
 
 async function ensureDefaultBranches() {
-  const count = await Branch.countDocuments();
-  if (count === 0) {
-    await Branch.insertMany(DEFAULT_BRANCHES.map((branch) => ({ ...branch })));
+  const existing = await Branch.find({}, { name: 1 });
+  const names = new Set(existing.map((branch) => branch.name));
+  const missing = DEFAULT_BRANCHES.filter((branch) => !names.has(branch.name));
+  if (missing.length) {
+    await Branch.insertMany(missing.map((branch) => ({ ...branch })));
   }
 }
 

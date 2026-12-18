@@ -19,6 +19,7 @@ import {
   MessageCircle,
   Mic,
   Minimize2,
+  MoreVertical,
   MonitorUp,
   Music,
   Paperclip,
@@ -443,6 +444,7 @@ export default function ChatPage() {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [deletingMessages, setDeletingMessages] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [mobileList, setMobileList] = useState(false);
   const [shareStream, setShareStream] = useState(null);
   const [shareMinimized, setShareMinimized] = useState(false);
@@ -454,6 +456,7 @@ export default function ChatPage() {
   const [viewMuted, setViewMuted] = useState(true);
 
   const menuRef = useRef(null);
+  const headerMenuRef = useRef(null);
   const docInputRef = useRef(null);
   const mediaInputRef = useRef(null);
   const messagesBoxRef = useRef(null);
@@ -605,6 +608,24 @@ export default function ChatPage() {
     setPendingPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [pending]);
+
+  useEffect(() => {
+    if (!headerMenuOpen) return undefined;
+    function onPointerDown(event) {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(event.target)) {
+        setHeaderMenuOpen(false);
+      }
+    }
+    function onKeyDown(event) {
+      if (event.key === 'Escape') setHeaderMenuOpen(false);
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [headerMenuOpen]);
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -1662,27 +1683,48 @@ export default function ChatPage() {
                               : 'Share Screen'}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={toggleSelectMode}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
-                        selectMode
-                          ? 'border-teal-500 bg-teal-50 text-teal-700'
-                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
-                      title={selectMode ? 'Exit selection mode' : 'Select messages to delete'}
-                    >
-                      <ListChecks size={14} />
-                      <span className="hidden sm:inline">{selectMode ? 'Done' : 'Select'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAction('clear')}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
-                      title="Clear all messages in this chat"
-                    >
-                      <Trash2 size={14} /> <span className="hidden sm:inline">Clear chat</span>
-                    </button>
+                    <div className="relative" ref={headerMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setHeaderMenuOpen((open) => !open)}
+                        className={`grid h-9 w-9 place-items-center rounded-xl border transition ${
+                          headerMenuOpen || selectMode
+                            ? 'border-teal-500 bg-teal-50 text-teal-700'
+                            : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+                        }`}
+                        title="Chat options"
+                        aria-label="Chat options"
+                        aria-expanded={headerMenuOpen}
+                      >
+                        <MoreVertical size={17} />
+                      </button>
+                      {headerMenuOpen && (
+                        <div className="absolute right-0 top-full z-30 mt-2 w-52 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 shadow-2xl">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              toggleSelectMode();
+                              setHeaderMenuOpen(false);
+                            }}
+                            className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                          >
+                            <ListChecks size={15} className="text-slate-400" />
+                            {selectMode ? 'Done selecting' : 'Select messages'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmAction('clear');
+                              setHeaderMenuOpen(false);
+                            }}
+                            className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+                          >
+                            <Trash2 size={15} className="text-rose-500" />
+                            Clear chat
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     {activeRoom.type === 'group' && (
                       <button
                         type="button"

@@ -211,6 +211,7 @@ export default function EmployeeProfileDrawer({ open, onClose }) {
               <Detail icon={Banknote} label="Monthly salary" value={inr(profile.salary)} />
               <Detail icon={CreditCard} label="Pay mode" value={profile.salaryTemplate || '—'} />
               <Detail icon={Users} label="Branch" value={profile.branch || '—'} />
+              <Detail icon={MapPin} label="Work location" value={profile.location || '—'} />
             </dl>
           </section>
 

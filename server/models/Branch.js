@@ -30,6 +30,23 @@ const branchSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-export const DEFAULT_BRANCHES = [VELU_BRANCH];
+const KATRAJ_HQ = {
+  name: 'Katraj HQ (Pune)',
+  address: 'Sr. No 27/2, Prishram Niwas, Near Ram Temple, Katraj, Pune, Maharashtra 411046',
+  phone: '+91 7770092724',
+  email: 'info@kpindustry.in',
+  overview:
+    'Corporate headquarters of KP Industries (KP Technologies), Pune. Overseeing design, manufacturing and turnkey execution of water, waste water, waste management and air pollution control plants across Maharashtra.',
+  solutions: [
+    'Waste Water Treatment Plants',
+    'Zero Liquid Discharge',
+    'Biogas & Composting',
+    'Air Pollution Control',
+    'Engineering & Design',
+    'Automation & Monitoring',
+  ],
+};
+
+export const DEFAULT_BRANCHES = [KATRAJ_HQ, VELU_BRANCH];
 
 export default mongoose.model('Branch', branchSchema);

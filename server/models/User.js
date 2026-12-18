@@ -30,6 +30,7 @@ const userSchema = new mongoose.Schema(
     loan: { type: Number, default: 0 },
     deduction: { type: Number, default: 0 },
     branch: { type: String, default: 'Mumbai HQ', trim: true },
+    location: { type: String, default: '', trim: true },
     department: { type: String, default: 'Engineering', trim: true },
     salaryTemplate: { type: String, default: 'Standard Monthly', trim: true },
     biometricDevice: { type: String, default: 'BIO-MUM-01', trim: true },
