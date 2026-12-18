@@ -29,7 +29,7 @@ const userSchema = new mongoose.Schema(
     oldBalance: { type: Number, default: 0 },
     loan: { type: Number, default: 0 },
     deduction: { type: Number, default: 0 },
-    branch: { type: String, default: 'Mumbai HQ', trim: true },
+    branch: { type: String, default: '', trim: true },
     location: { type: String, default: '', trim: true },
     department: { type: String, default: 'Engineering', trim: true },
     salaryTemplate: { type: String, default: 'Standard Monthly', trim: true },

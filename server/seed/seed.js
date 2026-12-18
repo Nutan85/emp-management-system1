@@ -25,7 +25,7 @@ export const DEFAULT_ACCOUNTS = [
     oldBalance: 0,
     loan: 0,
     deduction: 0,
-    branch: "Mumbai HQ",
+    branch: "Katraj HQ (Pune)",
     department: "Administration",
     salaryTemplate: "Standard Monthly",
     biometricDevice: "BIO-MUM-01",
@@ -44,7 +44,7 @@ export const DEFAULT_ACCOUNTS = [
     loan: 8000,
     deduction: 6000,
     balance: 62000,
-    branch: "Mumbai HQ",
+    branch: "Katraj HQ (Pune)",
     department: "Engineering",
     salaryTemplate: "Engineering Monthly",
     biometricDevice: "BIO-MUM-01",
@@ -58,7 +58,7 @@ export const DEFAULT_ACCOUNTS = [
     role: "manager",
     designation: "SERVICE MANAGER",
     phone: "9876501009",
-    branch: "Mumbai HQ",
+    branch: "Katraj HQ (Pune)",
     department: "Field Service",
     biometricDevice: "BIO-MUM-01",
     status: "Active",
@@ -71,7 +71,7 @@ export const DEFAULT_ACCOUNTS = [
     role: "manager",
     designation: "ENGINEERING MANAGER",
     phone: "9876501010",
-    branch: "Pune Plant",
+    branch: "Velu Branch (Pune–Satara Road)",
     department: "Engineering",
     biometricDevice: "BIO-PUN-01",
     status: "Active",
@@ -102,7 +102,7 @@ const STAFF = [
     loan: 0,
     deduction: 4000,
     balance: 46500,
-    branch: "Mumbai HQ",
+    branch: "Katraj HQ (Pune)",
     department: "Field Service",
     salaryTemplate: "Field Monthly",
     biometricDevice: "BIO-MUM-02",
@@ -119,7 +119,7 @@ const STAFF = [
     loan: 12000,
     deduction: 5000,
     balance: 29232,
-    branch: "Pune Plant",
+    branch: "Velu Branch (Pune–Satara Road)",
     department: "Field Service",
     salaryTemplate: "Field Monthly",
     biometricDevice: "BIO-PUN-01",
@@ -136,7 +136,7 @@ const STAFF = [
     loan: 0,
     deduction: 3500,
     balance: 36500,
-    branch: "Mumbai HQ",
+    branch: "Katraj HQ (Pune)",
     department: "Human Resources",
     salaryTemplate: "Standard Monthly",
     biometricDevice: "BIO-MUM-01",
@@ -153,7 +153,7 @@ const STAFF = [
     loan: 0,
     deduction: 3500,
     balance: 50000,
-    branch: "Mumbai HQ",
+    branch: "Katraj HQ (Pune)",
     department: "Accounts",
     salaryTemplate: "Standard Monthly",
     biometricDevice: "BIO-MUM-01",
@@ -170,7 +170,7 @@ const STAFF = [
     loan: 0,
     deduction: 3000,
     balance: 53500,
-    branch: "Pune Plant",
+    branch: "Velu Branch (Pune–Satara Road)",
     department: "Engineering",
     salaryTemplate: "Engineering Monthly",
     biometricDevice: "BIO-PUN-01",
@@ -187,7 +187,7 @@ const STAFF = [
     loan: 0,
     deduction: 0,
     balance: 0,
-    branch: "Ahmedabad",
+    branch: "Velu Branch (Pune–Satara Road)",
     department: "Field Service",
     salaryTemplate: "Trainee Stipend",
     biometricDevice: "BIO-AMD-01",
@@ -204,7 +204,7 @@ const STAFF = [
     loan: 0,
     deduction: 0,
     balance: 0,
-    branch: "Mumbai HQ",
+    branch: "Katraj HQ (Pune)",
     department: "Engineering",
     salaryTemplate: "Engineering Monthly",
     biometricDevice: "BIO-MUM-01",
@@ -1014,6 +1014,20 @@ async function backfillRecordManagers() {
   }
 }
 
+const LEGACY_BRANCH_MAP = {
+  "Mumbai HQ": "Katraj HQ (Pune)",
+  "Pune Plant": "Velu Branch (Pune–Satara Road)",
+  Ahmedabad: "Velu Branch (Pune–Satara Road)",
+};
+
+async function normalizeLegacyBranches() {
+  await Promise.all(
+    Object.entries(LEGACY_BRANCH_MAP).map(([from, to]) =>
+      User.updateMany({ branch: from }, { $set: { branch: to } }),
+    ),
+  );
+}
+
 export async function seed() {
   // Demo data (staff, attendance history, payroll, tasks, …) is created only
   // once, when the User collection is completely empty. On serverless cold
@@ -1046,6 +1060,7 @@ export async function seed() {
     backfillTaskAssigners(),
     backfillAdvanceReviewers(),
     backfillRecordManagers(),
+    normalizeLegacyBranches(),
   ]);
   console.log("Seed ready.");
   console.log("Admin portal     admin@kpindustries.com / Admin@123");

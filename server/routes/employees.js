@@ -177,7 +177,7 @@ router.post('/', requireAdmin, async (req, res, next) => {
       panNumber: String(req.body.panNumber || '').trim(),
       aadhaarNumber: String(req.body.aadhaarNumber || '').trim(),
       joiningDate: parseJoiningDate(req.body.joiningDate) ?? undefined,
-      branch: String(req.body.branch || 'Mumbai HQ').trim(),
+      branch: String(req.body.branch || '').trim(),
       location: String(req.body.location || '').trim(),
       department: String(req.body.department || 'Engineering').trim(),
       salaryTemplate: String(req.body.salaryTemplate || 'Standard Monthly').trim(),

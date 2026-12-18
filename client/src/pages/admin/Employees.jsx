@@ -18,7 +18,7 @@ const EMPTY = {
   oldBalance: '',
   loan: '',
   deduction: '',
-  branch: 'Mumbai HQ',
+  branch: '',
   location: '',
   department: 'Engineering',
   salaryTemplate: 'Standard Monthly',
@@ -35,9 +35,6 @@ export default function AdminEmployees() {
   const [managers, setManagers] = useState([]);
   const [filters, setFilters] = useState(null);
   const [branches, setBranches] = useState([]);
-  const [addingBranch, setAddingBranch] = useState(false);
-  const [newBranch, setNewBranch] = useState({ name: '', address: '', phone: '' });
-  const [savingBranch, setSavingBranch] = useState(false);
   const [error, setError] = useState('');
   const [form, setForm] = useState(null);
 
@@ -60,12 +57,6 @@ export default function AdminEmployees() {
       .catch(() => {});
   }, [params]);
 
-  function loadBranches() {
-    return api('/settings/branches')
-      .then((data) => setBranches((data.branches || []).filter((branch) => branch.isActive !== false)))
-      .catch(() => {});
-  }
-
   function onBranchChange(name) {
     const branch = branches.find((item) => item.name === name);
     setForm((prev) => ({
@@ -73,28 +64,6 @@ export default function AdminEmployees() {
       branch: name,
       location: branch?.address || prev.location,
     }));
-  }
-
-  async function saveQuickBranch() {
-    if (!newBranch.name.trim() || savingBranch) return;
-    setSavingBranch(true);
-    setError('');
-    try {
-      const data = await api('/settings/branches', { method: 'POST', body: newBranch });
-      await loadBranches();
-      setBranches((prev) => (prev.some((item) => item._id === data.branch._id) ? prev : [...prev, data.branch]));
-      setForm((prev) => ({
-        ...prev,
-        branch: data.branch.name,
-        location: data.branch.address || prev.location,
-      }));
-      setAddingBranch(false);
-      setNewBranch({ name: '', address: '', phone: '' });
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSavingBranch(false);
-    }
   }
 
   function edit(employee) {
@@ -319,65 +288,20 @@ export default function AdminEmployees() {
               </select>
             </Field>
             <Field label="Branch">
-              <div className="flex gap-2">
-                <select
-                  className={inputClass}
-                  value={form.branch}
-                  onChange={(event) => onBranchChange(event.target.value)}
-                >
-                  <option value="">Select branch…</option>
-                  {[
-                    ...branches.map((branch) => branch.name),
-                    ...(form.branch && !branches.some((branch) => branch.name === form.branch) ? [form.branch] : []),
-                  ].map((name) => (
-                    <option key={name} value={name}>{name}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className={btnGhost}
-                  onClick={() => setAddingBranch((open) => !open)}
-                  title="Add a new branch"
-                >
-                  <Plus size={14} /> Branch
-                </button>
-              </div>
-              {addingBranch && (
-                <div className="mt-2 rounded-xl border border-teal-200 bg-teal-50/50 p-3">
-                  <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-teal-700">New branch</p>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <input
-                      className={inputClass}
-                      placeholder="Branch name *"
-                      value={newBranch.name}
-                      onChange={(event) => setNewBranch({ ...newBranch, name: event.target.value })}
-                    />
-                    <input
-                      className={inputClass}
-                      placeholder="Phone"
-                      value={newBranch.phone}
-                      onChange={(event) => setNewBranch({ ...newBranch, phone: event.target.value })}
-                    />
-                    <input
-                      className={`${inputClass} sm:col-span-2`}
-                      placeholder="Address (auto-fills work location)"
-                      value={newBranch.address}
-                      onChange={(event) => setNewBranch({ ...newBranch, address: event.target.value })}
-                    />
-                  </div>
-                  <div className="mt-2 flex justify-end gap-2">
-                    <button type="button" className={btnGhost} onClick={() => setAddingBranch(false)}>Cancel</button>
-                    <button
-                      type="button"
-                      className={btnPrimary}
-                      disabled={!newBranch.name.trim() || savingBranch}
-                      onClick={saveQuickBranch}
-                    >
-                      {savingBranch ? 'Saving…' : 'Save branch'}
-                    </button>
-                  </div>
-                </div>
-              )}
+              <select
+                className={inputClass}
+                value={form.branch}
+                onChange={(event) => onBranchChange(event.target.value)}
+              >
+                <option value="">Select branch…</option>
+                {[
+                  ...branches.map((branch) => branch.name),
+                  ...(form.branch && !branches.some((branch) => branch.name === form.branch) ? [form.branch] : []),
+                ].map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-400">Manage branches in Settings.</p>
             </Field>
             <Field label="Work location">
               <input
