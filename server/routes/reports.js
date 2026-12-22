@@ -7,6 +7,7 @@ import Master from '../models/Master.js';
 import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { employeeScope } from '../utils/team.js';
 import { startOfDay } from '../utils/time.js';
+import { computePayroll, monthLabel, normalizeMonth } from '../utils/payroll.js';
 
 const router = Router();
 router.use(requireAuth, requireManagerOrAdmin);
@@ -28,6 +29,72 @@ router.get('/filters', async (req, res, next) => {
       departments: names('department'),
       devices: [...new Set(codes('biometric-device').filter(Boolean))],
       templates: names('salary-template'),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Monthly employee attendance & salary report — aggregates real payroll
+// snapshots (attendance, leaves, overtime, advances, deductions) per employee.
+router.get('/monthly', async (req, res, next) => {
+  try {
+    const month = normalizeMonth(req.query.month);
+    const filter = employeeScope(req.user, req.query.managerId);
+    if (req.query.employeeId) filter._id = req.query.employeeId;
+    if (req.query.branch) filter.branch = req.query.branch;
+    if (req.query.department) filter.department = req.query.department;
+    if (req.query.biometricDevice) filter.biometricDevice = req.query.biometricDevice;
+    if (req.query.salaryTemplate) filter.salaryTemplate = req.query.salaryTemplate;
+
+    const employees = await User.find(filter).sort({ employeeId: 1 });
+    const rows = await Promise.all(
+      employees.map(async (employee) => {
+        const snapshot = await computePayroll(employee, month);
+        return {
+          employeeId: employee.employeeCode || employee.employeeId,
+          name: employee.name,
+          designation: employee.designation,
+          branch: employee.branch,
+          department: employee.department,
+          biometricDevice: employee.biometricDevice,
+          salaryTemplate: employee.salaryTemplate,
+          presentDays: snapshot.presentDays,
+          absentDays: snapshot.absentDays,
+          halfDays: snapshot.halfDays,
+          paidLeaves: snapshot.paidLeaves,
+          overtimeHours: snapshot.overtimeHours,
+          overtimePay: snapshot.overtimePay,
+          monthlySalary: Number(employee.salary) || 0,
+          grossPay: snapshot.grossPay,
+          attendanceDeduction: snapshot.attendanceDeduction,
+          advanceDeduction: snapshot.advanceDeduction,
+          otherDeduction: snapshot.otherDeduction,
+          actualSalary: snapshot.netPay,
+          status: employee.status,
+        };
+      })
+    );
+
+    const totals = rows.reduce(
+      (acc, row) => ({
+        employees: acc.employees + 1,
+        presentDays: acc.presentDays + row.presentDays,
+        absentDays: acc.absentDays + row.absentDays,
+        halfDays: acc.halfDays + row.halfDays,
+        overtimeHours: Math.round((acc.overtimeHours + row.overtimeHours) * 10) / 10,
+        monthlySalary: acc.monthlySalary + row.monthlySalary,
+        actualSalary: acc.actualSalary + row.actualSalary,
+      }),
+      { employees: 0, presentDays: 0, absentDays: 0, halfDays: 0, overtimeHours: 0, monthlySalary: 0, actualSalary: 0 }
+    );
+
+    res.json({
+      reportType: 'monthly-employee',
+      month,
+      monthLabel: monthLabel(month),
+      totals,
+      rows,
     });
   } catch (error) {
     next(error);

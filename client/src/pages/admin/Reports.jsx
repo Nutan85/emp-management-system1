@@ -1,19 +1,41 @@
 import { useEffect, useState } from 'react';
+import { Download, Printer } from 'lucide-react';
 import { api } from '../../api';
-import { Badge, PageHeader, Spinner, btnPrimary, inputClass, labelClass } from '../../components/ui';
+import { Badge, PageHeader, Spinner, btnGhost, btnPrimary, inputClass, labelClass } from '../../components/ui';
 import { inr, prettyDate } from '../../lib/format';
 
 const TYPES = [
+  ['monthly-employee', 'Monthly Employee Report'],
   ['employeewise-deduction', 'Employeewise Detail Deduction Report'],
   ['attendance-summary', 'Attendance Summary Report'],
   ['leave-summary', 'Leave Report'],
   ['expense-summary', 'Expense Report'],
 ];
 
+const MONTHLY_COLUMNS = [
+  ['employeeId', 'Employee ID'],
+  ['name', 'Name'],
+  ['branch', 'Branch'],
+  ['department', 'Department'],
+  ['presentDays', 'Present'],
+  ['absentDays', 'Absent'],
+  ['halfDays', 'Half Day'],
+  ['overtimeHours', 'Overtime (hrs)'],
+  ['overtimePay', 'OT Pay'],
+  ['monthlySalary', 'Monthly Salary'],
+  ['actualSalary', 'Actual Salary'],
+];
+
+const currentMonth = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+};
+
 export default function AdminReports() {
   const [filters, setFilters] = useState(null);
   const [query, setQuery] = useState({
-    reportType: 'employeewise-deduction',
+    reportType: 'monthly-employee',
+    month: currentMonth(),
     employeeId: '',
     managerId: '',
     branch: '',
@@ -23,6 +45,8 @@ export default function AdminReports() {
   });
   const [report, setReport] = useState(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
 
   useEffect(() => {
     api('/reports/filters').then(setFilters).catch((err) => setError(err.message));
@@ -30,20 +54,73 @@ export default function AdminReports() {
 
   async function generate(event) {
     event?.preventDefault();
+    setError('');
+    setLoading(true);
     const params = new URLSearchParams();
     Object.entries(query).forEach(([key, value]) => {
-      if (value) params.set(key, value);
+      if (value && key !== 'reportType') params.set(key, value);
     });
+    const endpoint = query.reportType === 'monthly-employee' ? '/reports/monthly' : '/reports';
+    if (query.reportType !== 'monthly-employee') params.set('reportType', query.reportType);
     try {
-      setReport(await api(`/reports?${params.toString()}`));
+      setReport(await api(`${endpoint}?${params.toString()}`));
     } catch (err) {
       setError(err.message);
+    } finally {
+      setLoading(false);
     }
   }
 
-  useEffect(() => {
-    if (filters) generate();
-  }, [filters]);
+  const isMonthly = report?.reportType === 'monthly-employee';
+
+  function monthlyCsv() {
+    const header = ['Employee ID', 'Name', 'Branch', 'Department', 'Present', 'Absent', 'Half Day', 'Overtime Hours', 'OT Pay', 'Monthly Salary', 'Actual Salary'];
+    const esc = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      `KP Industries - Monthly Employee Report`,
+      `Month: ${report.monthLabel}`,
+      '',
+      header.join(','),
+      ...(report.rows || []).map((row) =>
+        [
+          row.employeeId, row.name, row.branch, row.department,
+          row.presentDays, row.absentDays, row.halfDays,
+          row.overtimeHours, row.overtimePay, row.monthlySalary, row.actualSalary,
+        ].map(esc).join(',')
+      ),
+      '',
+      ['TOTALS', '', '', '', report.totals.presentDays, report.totals.absentDays, report.totals.halfDays, report.totals.overtimeHours, '', report.totals.monthlySalary, report.totals.actualSalary].map(esc).join(','),
+    ];
+    return lines.join('\n');
+  }
+
+  function downloadCsv() {
+    const blob = new Blob([monthlyCsv()], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `kp-monthly-report-${report.month}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setDownloadOpen(false);
+  }
+
+  function downloadPdf() {
+    setDownloadOpen(false);
+    window.print();
+  }
+
+  const kpis = isMonthly
+    ? [
+        ['Total Employees', report.totals.employees],
+        ['Total Present Days', report.totals.presentDays],
+        ['Total Absent Days', report.totals.absentDays],
+        ['Total Half Days', report.totals.halfDays],
+        ['Total Overtime Hours', report.totals.overtimeHours],
+        ['Total Monthly Salary', inr(report.totals.monthlySalary)],
+        ['Total Actual Payable', inr(report.totals.actualSalary)],
+      ]
+    : [];
 
   const columns = report?.rows?.[0] ? Object.keys(report.rows[0]) : [];
 
@@ -55,8 +132,19 @@ export default function AdminReports() {
         subtitle="Filter payroll, attendance, leave, and expenses by employee, branch, department, device, and salary template."
       />
       {error && <p className="mb-4 text-sm text-rose-600">{error}</p>}
-      <form onSubmit={generate} className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-3">
+      <form onSubmit={generate} className="no-print grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-3">
         <Select label="Report Type" value={query.reportType} onChange={(value) => setQuery({ ...query, reportType: value })} options={TYPES} />
+        {query.reportType === 'monthly-employee' && (
+          <label>
+            <span className={labelClass}>Month / Year</span>
+            <input
+              type="month"
+              className={inputClass}
+              value={query.month}
+              onChange={(event) => setQuery({ ...query, month: event.target.value })}
+            />
+          </label>
+        )}
         <Select
           label="Select Employee"
           value={query.employeeId}
@@ -75,14 +163,109 @@ export default function AdminReports() {
         <Select label="Select Department" value={query.department} onChange={(value) => setQuery({ ...query, department: value })} options={options(filters?.departments)} />
         <Select label="Select Biometric Device" value={query.biometricDevice} onChange={(value) => setQuery({ ...query, biometricDevice: value })} options={options(filters?.devices)} />
         <Select label="Select Salary Template" value={query.salaryTemplate} onChange={(value) => setQuery({ ...query, salaryTemplate: value })} options={options(filters?.templates)} />
-        <div className="md:col-span-3">
-          <button className={btnPrimary} type="submit">Generate report</button>
+        <div className="md:col-span-3 flex flex-wrap items-center gap-3">
+          <button className={btnPrimary} type="submit" disabled={loading}>
+            {loading ? 'Generating…' : 'Generate report'}
+          </button>
+          {report && (
+            <div className="relative">
+              <button type="button" className={btnGhost} onClick={() => setDownloadOpen((open) => !open)}>
+                <Download size={15} /> Download
+              </button>
+              {downloadOpen && (
+                <div className="absolute left-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
+                  {isMonthly && (
+                    <button type="button" onClick={downloadCsv} className="flex w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                      Excel / CSV (.csv)
+                    </button>
+                  )}
+                  <button type="button" onClick={downloadPdf} className="flex w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    PDF / Print
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          {report && (
+            <button type="button" className={btnGhost} onClick={() => window.print()}>
+              <Printer size={15} /> Print
+            </button>
+          )}
         </div>
       </form>
+
       {!report ? (
-        <Spinner />
+        !loading && <Spinner />
+      ) : isMonthly ? (
+        <div className="print-area mt-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-teal-700">KP Industries</p>
+                <h2 className="text-lg font-bold text-slate-900">Monthly Employee Attendance &amp; Salary Report</h2>
+                <p className="text-xs text-slate-500">{report.monthLabel} · KP Technologies</p>
+              </div>
+              <p className="text-xs text-slate-400">Generated {new Date().toLocaleString('en-IN')}</p>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+            {kpis.map(([label, value]) => (
+              <div key={label} className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
+                <p className="mt-1 truncate text-lg font-bold text-slate-900">{value}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table className="min-w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  {MONTHLY_COLUMNS.map(([key, label]) => (
+                    <th key={key} className="px-4 py-3 font-semibold">{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {(report.rows || []).map((row, index) => (
+                  <tr key={index} className="border-t border-slate-100">
+                    {MONTHLY_COLUMNS.map(([key]) => (
+                      <td key={key} className="whitespace-nowrap px-4 py-3">
+                        {['monthlySalary', 'actualSalary', 'overtimePay'].includes(key)
+                          ? inr(row[key])
+                          : key === 'overtimeHours'
+                            ? row[key]
+                            : row[key] ?? '—'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+                {report.totals && (
+                  <tr className="border-t-2 border-slate-300 bg-slate-50 font-bold text-slate-800">
+                    <td className="px-4 py-3" colSpan={4}>TOTALS</td>
+                    <td className="px-4 py-3">{report.totals.presentDays}</td>
+                    <td className="px-4 py-3">{report.totals.absentDays}</td>
+                    <td className="px-4 py-3">{report.totals.halfDays}</td>
+                    <td className="px-4 py-3">{report.totals.overtimeHours}</td>
+                    <td className="px-4 py-3" />
+                    <td className="px-4 py-3">{inr(report.totals.monthlySalary)}</td>
+                    <td className="px-4 py-3">{inr(report.totals.actualSalary)}</td>
+                  </tr>
+                )}
+                {(report.rows || []).length === 0 && (
+                  <tr><td className="px-4 py-8 text-slate-400" colSpan={MONTHLY_COLUMNS.length}>No employees match these filters.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <p className="mt-3 text-[11px] text-slate-400">
+            Actual Salary = Gross Pay (basic + HRA + allowances + overtime) − attendance deduction (absent/half-day/late) − approved advance installments − other deductions.
+          </p>
+        </div>
       ) : (
-        <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="print-area mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="min-w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
