@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import User from '../models/User.js';
 import Attendance from '../models/Attendance.js';
+import AdvancePayment from '../models/AdvancePayment.js';
 import Leave from '../models/Leave.js';
 import Expense from '../models/Expense.js';
 import Master from '../models/Master.js';
 import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { employeeScope } from '../utils/team.js';
 import { startOfDay } from '../utils/time.js';
-import { computePayroll, monthLabel, normalizeMonth } from '../utils/payroll.js';
+import { computePayroll, monthBounds, monthLabel, normalizeMonth } from '../utils/payroll.js';
 
 const router = Router();
 router.use(requireAuth, requireManagerOrAdmin);
@@ -47,10 +48,45 @@ router.get('/monthly', async (req, res, next) => {
     if (req.query.biometricDevice) filter.biometricDevice = req.query.biometricDevice;
     if (req.query.salaryTemplate) filter.salaryTemplate = req.query.salaryTemplate;
 
-    const employees = await User.find(filter).sort({ employeeId: 1 });
+    const employees = await User.find(filter).sort({ employeeId: 1 }).lean();
+    if (!employees.length) {
+      return res.json({
+        reportType: 'monthly-employee',
+        month,
+        monthLabel: monthLabel(month),
+        totals: { employees: 0, presentDays: 0, absentDays: 0, halfDays: 0, overtimeHours: 0, monthlySalary: 0, actualSalary: 0 },
+        rows: [],
+      });
+    }
+
+    // Batch-fetch the month's attendance logs and approved advances once,
+    // then hand each employee their slice — avoids 2N queries per report.
+    const { start, end } = monthBounds(month);
+    const ids = employees.map((employee) => employee._id);
+    const [allLogs, allAdvances] = await Promise.all([
+      Attendance.find({ employeeId: { $in: ids }, date: { $gte: start, $lt: end } }).lean(),
+      AdvancePayment.find({ employeeId: { $in: ids }, status: 'Approved', requiredDate: { $lt: end } }).lean(),
+    ]);
+    const logsByEmployee = new Map();
+    for (const log of allLogs) {
+      const key = String(log.employeeId);
+      if (!logsByEmployee.has(key)) logsByEmployee.set(key, []);
+      logsByEmployee.get(key).push(log);
+    }
+    const advancesByEmployee = new Map();
+    for (const advance of allAdvances) {
+      const key = String(advance.employeeId);
+      if (!advancesByEmployee.has(key)) advancesByEmployee.set(key, []);
+      advancesByEmployee.get(key).push(advance);
+    }
+
     const rows = await Promise.all(
       employees.map(async (employee) => {
-        const snapshot = await computePayroll(employee, month);
+        const key = String(employee._id);
+        const snapshot = await computePayroll(employee, month, {
+          logs: logsByEmployee.get(key) || [],
+          advanceRows: advancesByEmployee.get(key) || [],
+        });
         return {
           employeeId: employee.employeeCode || employee.employeeId,
           name: employee.name,

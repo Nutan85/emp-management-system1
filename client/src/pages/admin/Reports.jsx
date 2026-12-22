@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { api } from '../../api';
 import { Badge, PageHeader, Spinner, btnGhost, btnPrimary, inputClass, labelClass } from '../../components/ui';
@@ -47,6 +47,7 @@ export default function AdminReports() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
+  const requestSeq = useRef(0);
 
   useEffect(() => {
     api('/reports/filters').then(setFilters).catch((err) => setError(err.message));
@@ -54,6 +55,7 @@ export default function AdminReports() {
 
   async function generate(event) {
     event?.preventDefault();
+    const seq = ++requestSeq.current;
     setError('');
     setLoading(true);
     const params = new URLSearchParams();
@@ -63,11 +65,16 @@ export default function AdminReports() {
     const endpoint = query.reportType === 'monthly-employee' ? '/reports/monthly' : '/reports';
     if (query.reportType !== 'monthly-employee') params.set('reportType', query.reportType);
     try {
-      setReport(await api(`${endpoint}?${params.toString()}`));
+      const data = await api(`${endpoint}?${params.toString()}`, { timeout: 25000 });
+      if (seq !== requestSeq.current) return;
+      if (!data || !Array.isArray(data.rows)) {
+        throw new Error('The server returned an unexpected response. Please try again.');
+      }
+      setReport(data);
     } catch (err) {
-      setError(err.message);
+      if (seq === requestSeq.current) setError(err.message || 'Failed to generate report');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }
 
@@ -195,7 +202,7 @@ export default function AdminReports() {
       </form>
 
       {!report ? (
-        !loading && <Spinner />
+        error ? null : <Spinner />
       ) : isMonthly ? (
         <div className="print-area mt-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

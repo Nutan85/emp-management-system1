@@ -41,10 +41,12 @@ export function workingDaysInMonth(month) {
   return count;
 }
 
-export async function computePayroll(employee, monthValue) {
+export async function computePayroll(employee, monthValue, prefetched = {}) {
   const month = normalizeMonth(monthValue);
   const { start, end } = monthBounds(month);
-  const logs = await Attendance.find({ employeeId: employee._id, date: { $gte: start, $lt: end } });
+  const logs =
+    prefetched.logs ||
+    (await Attendance.find({ employeeId: employee._id, date: { $gte: start, $lt: end } }));
 
   const presentDays = logs.filter((log) => ['Present', 'Late Commers'].includes(log.status)).length;
   const absentDays = logs.filter((log) => log.status === 'Absent').length;
@@ -66,11 +68,13 @@ export async function computePayroll(employee, monthValue) {
     (absentDays + latePenaltyAbsentDays) * perDay + halfDays * perDay * 0.5,
   );
 
-  const advanceRows = await AdvancePayment.find({
-    employeeId: employee._id,
-    status: 'Approved',
-    requiredDate: { $lt: end },
-  });
+  const advanceRows =
+    prefetched.advanceRows ||
+    (await AdvancePayment.find({
+      employeeId: employee._id,
+      status: 'Approved',
+      requiredDate: { $lt: end },
+    }));
   const advanceDeduction = advanceRows.reduce((sum, row) => sum + (Number(row.installmentAmount) || 0), 0);
   const otherDeduction = Number(employee.deduction) || 0;
 
