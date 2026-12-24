@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Printer } from 'lucide-react';
 import { api } from '../../api';
 import { Badge, Modal, PageHeader, Spinner, btnGhost, btnPrimary, inputClass, labelClass } from '../../components/ui';
@@ -103,7 +104,7 @@ export default function AdminReports() {
   }
 
   function downloadCsv() {
-    const blob = new Blob([monthlyCsv()], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob(['\uFEFF' + monthlyCsv()], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -174,7 +175,7 @@ export default function AdminReports() {
           title="Click to open report preview"
           onClick={() => setPreviewOpen(true)}
           onKeyDown={(event) => { if (event.key === 'Enter') setPreviewOpen(true); }}
-          className={`${previewOpen ? 'mt-4' : 'print-area mt-4'} cursor-pointer rounded-2xl transition hover:ring-2 hover:ring-teal-500/30 focus:outline-none focus:ring-2 focus:ring-teal-500/40`}
+          className="mt-4 cursor-pointer rounded-2xl transition hover:ring-2 hover:ring-teal-500/30 focus:outline-none focus:ring-2 focus:ring-teal-500/40"
         >
           <ReportContent report={report} />
         </div>
@@ -204,10 +205,15 @@ export default function AdminReports() {
               <Printer size={15} /> Print
             </button>
           </div>
-          <div className="print-area">
-            <ReportContent report={report} />
-          </div>
+          <ReportContent report={report} />
         </Modal>
+      )}
+
+      {report && createPortal(
+        <div id="report-print-root">
+          <ReportContent report={report} />
+        </div>,
+        document.body
       )}
     </div>
   );
@@ -258,7 +264,7 @@ function ReportContent({ report }) {
 
   return (
     <>
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="report-header-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-end justify-between gap-2">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-teal-700">KP Industries · KP Technologies</p>
@@ -271,7 +277,7 @@ function ReportContent({ report }) {
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+          <div className="report-kpi-grid mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
             {kpis.map(([label, value]) => (
               <div key={label} className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</p>

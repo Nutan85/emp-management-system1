@@ -27,49 +27,55 @@ button, input, select, textarea {
   font-family: inherit;
 }
 
+#report-print-root {
+  display: none;
+}
+
 @media print {
-  body * {
-    visibility: hidden;
+  @page {
+    size: A4 landscape;
+    margin: 8mm;
   }
-  .print-area,
-  .print-area * {
-    visibility: visible;
+  body > *:not(#report-print-root) {
+    display: none !important;
   }
-  .print-area {
+  #report-print-root {
+    display: block !important;
     position: absolute;
-    inset: 0 auto auto 0;
+    top: 0;
+    left: 0;
     width: 100%;
     padding: 0;
     background: #fff;
+    color: #0f172a;
+    box-shadow: none;
   }
-  .print-area .no-print,
-  .no-print {
-    display: none !important;
-  }
-  .print-area .overflow-x-auto {
+  #report-print-root .overflow-x-auto {
     overflow: visible !important;
   }
-  .print-area table {
+  #report-print-root .no-print {
+    display: none !important;
+  }
+  #report-print-root table {
     table-layout: fixed;
     width: 100%;
     font-size: 8.5px;
     border-collapse: collapse;
   }
-  .print-area th,
-  .print-area td {
+  #report-print-root th,
+  #report-print-root td {
     padding: 4px 5px !important;
     white-space: normal !important;
     word-break: break-word;
     vertical-align: top;
   }
-  .print-area thead {
+  #report-print-root thead {
     display: table-header-group;
   }
-  .print-area tr {
+  #report-print-root tr,
+  #report-print-root .report-header-card,
+  #report-print-root .report-kpi-grid {
     break-inside: avoid;
-  }
-  @page {
-    size: A4 landscape;
-    margin: 8mm;
+    page-break-inside: avoid;
   }
 }
