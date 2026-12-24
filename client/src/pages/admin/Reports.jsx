@@ -83,7 +83,9 @@ export default function AdminReports() {
     const esc = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
     const lines = [
       `KP Industries - Monthly Employee Report`,
+      `Report: Monthly Employee Attendance & Salary Report`,
       `Period: ${report.monthLabel}`,
+      `Generated At: ${new Date().toLocaleString('en-IN')}`,
       '',
       header.join(','),
       ...(report.rows || []).map((row) =>
@@ -225,6 +227,19 @@ export default function AdminReports() {
 
           <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
             <table className="min-w-full text-left text-sm">
+              <colgroup>
+                <col style={{ width: '8%' }} />
+                <col style={{ width: '15%' }} />
+                <col style={{ width: '13%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '6%' }} />
+                <col style={{ width: '6%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '9%' }} />
+                <col style={{ width: '9%' }} />
+                <col style={{ width: '9%' }} />
+              </colgroup>
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   {MONTHLY_COLUMNS.map(([key, label]) => (
