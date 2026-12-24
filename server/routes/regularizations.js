@@ -13,9 +13,11 @@ import {
   toDateKey,
 } from '../utils/time.js';
 import { recordFilter } from '../utils/team.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
+router.use(requireModule('attendance'));
 
 const ATTENDANCE_STATUSES = ['Present', 'Absent', 'Half Day', 'Late Commers', 'On Leave'];
 

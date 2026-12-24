@@ -7,8 +7,10 @@ import Task from '../models/Task.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { startOfDay, toDateKey } from '../utils/time.js';
 import { summarizeLeaves } from '../utils/leaveBalance.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
+router.use(requireAuth, requireModule('dashboard'));
 
 function shiftDay(offset) {
   const date = startOfDay(new Date());

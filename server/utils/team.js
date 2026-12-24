@@ -27,7 +27,7 @@ export function forbidden(message = 'This record is not in your team') {
 // Employee ids a manager is responsible for; null means unrestricted (admin).
 export async function teamEmployeeIds(user) {
   if (user.role !== 'manager') return null;
-  const team = await User.find({ role: 'employee', managerId: user.id }).select('_id');
+  const team = await User.find({ role: 'employee', managerId: user.id, isExEmployee: { $ne: true } }).select('_id');
   return team.map((member) => member._id);
 }
 

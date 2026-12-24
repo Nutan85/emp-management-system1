@@ -19,24 +19,27 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { usePermissions } from '../lib/permissions';
+import ModuleGate from './ModuleGate';
 
 const LINKS = [
-  { to: '/admin', label: 'DashBoard', icon: LayoutDashboard, end: true },
-  { to: '/admin/attendance', label: 'Attendance Management', icon: CalendarCheck },
-  { to: '/admin/employees', label: 'Employee Directory', icon: Users },
-  { to: '/admin/reports', label: 'Report Section', icon: FileBarChart },
-  { to: '/admin/leaves', label: 'Leave Requests', icon: ClipboardList },
-  { to: '/admin/expenses', label: 'Expense Claims', icon: Receipt },
-  { to: '/admin/advances', label: 'Advance Requests', icon: Banknote },
-  { to: '/admin/payroll', label: 'Payroll', icon: Wallet },
-  { to: '/admin/tasks', label: 'Task Management', icon: ListTodo },
-  { to: '/admin/daily-work', label: 'Daily Work', icon: FileText },
-  { to: '/admin/chat', label: 'Chat', icon: MessageCircle },
-  { to: '/admin/salary-template', label: 'Salary Template', icon: FileSpreadsheet },
-  { to: '/admin/settings', label: 'Settings', icon: Settings },
+  { to: '/admin', label: 'DashBoard', module: 'dashboard', icon: LayoutDashboard, end: true },
+  { to: '/admin/attendance', module: 'attendance', label: 'Attendance Management', icon: CalendarCheck },
+  { to: '/admin/employees', module: 'employees', label: 'Employee Directory', icon: Users },
+  { to: '/admin/reports', module: 'reports', label: 'Report Section', icon: FileBarChart },
+  { to: '/admin/leaves', module: 'leaves', label: 'Leave Requests', icon: ClipboardList },
+  { to: '/admin/expenses', module: 'expenses', label: 'Expense Claims', icon: Receipt },
+  { to: '/admin/advances', module: 'advances', label: 'Advance Requests', icon: Banknote },
+  { to: '/admin/payroll', module: 'payroll', label: 'Payroll', icon: Wallet },
+  { to: '/admin/tasks', module: 'tasks', label: 'Task Management', icon: ListTodo },
+  { to: '/admin/daily-work', module: 'dailyWork', label: 'Daily Work', icon: FileText },
+  { to: '/admin/chat', module: 'chat', label: 'Chat', icon: MessageCircle },
+  { to: '/admin/salary-template', module: 'salaryTemplate', label: 'Salary Template', icon: FileSpreadsheet },
+  { to: '/admin/settings', module: 'settings', label: 'Settings', icon: Settings },
 ];
 
 function SideNav({ onNavigate }) {
+  const { can } = usePermissions();
   const itemClass = ({ isActive }) =>
     `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
       isActive ? 'bg-white/10 text-white shadow-inner' : 'text-slate-400 hover:bg-white/5 hover:text-white'
@@ -53,7 +56,7 @@ function SideNav({ onNavigate }) {
       </div>
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 pb-4">
         <p className="px-3 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Workspace</p>
-        {LINKS.map((link) => (
+        {LINKS.filter((link) => can(link.module)).map((link) => (
           <NavLink key={link.to} to={link.to} end={link.end} className={itemClass} onClick={onNavigate}>
             <link.icon size={18} />
             <span>{link.label}</span>
@@ -123,7 +126,7 @@ export default function AdminLayout() {
           </div>
         </header>
         <main className="px-4 py-6 sm:px-6 lg:px-8">
-          <Outlet />
+          <ModuleGate><Outlet /></ModuleGate>
         </main>
       </div>
     </div>

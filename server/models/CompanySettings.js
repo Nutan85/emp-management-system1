@@ -27,6 +27,7 @@ const companySettingsSchema = new mongoose.Schema(
     upiId: { type: String, default: '', trim: true },
     currency: { type: String, default: 'INR', trim: true },
     financialYear: { type: String, default: 'April - March', trim: true },
+    permissions: { type: mongoose.Schema.Types.Mixed, default: {} },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }

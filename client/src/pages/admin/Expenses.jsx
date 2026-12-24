@@ -1,12 +1,57 @@
 import { useEffect, useState } from 'react';
+import { Download, ExternalLink, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { api } from '../../api';
-import { Alert, Badge, Field, Modal, PageHeader, Spinner, btnGhost, btnPrimary, inputClass } from '../../components/ui';
+import { Alert, Badge, Field, Modal, PageHeader, Spinner, btnDanger, btnGhost, btnPrimary, inputClass } from '../../components/ui';
 import { inr, prettyDate } from '../../lib/format';
+
+function ReceiptViewer({ url }) {
+  const [zoom, setZoom] = useState(1);
+  const [rotation, setRotation] = useState(0);
+  const [asDocument, setAsDocument] = useState(false);
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2">
+        <p className="text-xs font-semibold text-slate-500">Receipt preview</p>
+        <div className="flex items-center gap-1.5">
+          <button type="button" className={btnGhost} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} title="Zoom out"><ZoomOut size={14} /></button>
+          <span className="w-12 text-center text-xs font-semibold text-slate-500">{Math.round(zoom * 100)}%</span>
+          <button type="button" className={btnGhost} onClick={() => setZoom((z) => Math.min(3, z + 0.25))} title="Zoom in"><ZoomIn size={14} /></button>
+          <button type="button" className={btnGhost} onClick={() => setRotation((r) => (r + 90) % 360)} title="Rotate"><RotateCw size={14} /></button>
+          <a href={url} target="_blank" rel="noreferrer" className={`${btnGhost} inline-flex items-center gap-1`}>
+            <ExternalLink size={13} /> Open
+          </a>
+        </div>
+      </div>
+      <div className="max-h-[55vh] overflow-auto p-3">
+        {asDocument ? (
+          <iframe src={url} title="Receipt document" className="h-[50vh] w-full rounded-lg bg-white" />
+        ) : (
+          <div className="grid place-items-center">
+            <img
+              src={url}
+              alt="Expense receipt"
+              onError={() => setAsDocument(true)}
+              style={{ transform: `scale(${zoom}) rotate(${rotation}deg)`, transformOrigin: 'center' }}
+              className="max-w-full rounded-lg bg-white shadow-sm transition-transform"
+            />
+          </div>
+        )}
+      </div>
+      <div className="border-t border-slate-200 bg-white px-3 py-2 text-right">
+        <a href={url} download className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline">
+          <Download size={12} /> Download receipt
+        </a>
+      </div>
+    </div>
+  );
+}
 
 export default function AdminExpenses() {
   const [expenses, setExpenses] = useState(null);
   const [error, setError] = useState('');
   const [decision, setDecision] = useState(null);
+  const [receipt, setReceipt] = useState(null);
   const [remark, setRemark] = useState('');
   const [busy, setBusy] = useState(false);
   const [statusFilter, setStatusFilter] = useState('All');
@@ -116,7 +161,9 @@ export default function AdminExpenses() {
                   <td className="px-4 py-3 max-w-xs">{expense.description}</td>
                   <td className="px-4 py-3">
                     {expense.receiptFileUrl ? (
-                      <a className="font-semibold text-teal-700" href={expense.receiptFileUrl} target="_blank" rel="noreferrer">Open</a>
+                      <button type="button" className="font-semibold text-teal-700 hover:underline" onClick={() => setReceipt(expense)}>
+                        Open
+                      </button>
                     ) : '—'}
                   </td>
                   <td className="px-4 py-3"><Badge value={expense.status} /></td>
@@ -145,6 +192,37 @@ export default function AdminExpenses() {
           </p>
         )}
       </div>
+
+      {receipt && (
+        <Modal title="Receipt review" onClose={() => setReceipt(null)} wide>
+          <div className="space-y-4">
+            <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">
+              <p className="font-semibold text-slate-900">
+                {receipt.employeeId?.name} · {receipt.category} · {inr(receipt.amount)}
+              </p>
+              <p className="mt-1">
+                Bill date: {prettyDate(receipt.expenseDate || receipt.createdAt)}
+                {receipt.projectName ? ` · ${receipt.projectName}` : ''}
+                {receipt.projectCode ? ` (${receipt.projectCode})` : ''}
+              </p>
+              {receipt.projectDetails && <p className="mt-1 text-xs text-slate-500">{receipt.projectDetails}</p>}
+              <p className="mt-1">{receipt.description}</p>
+              <div className="mt-2"><Badge value={receipt.status} /></div>
+            </div>
+            <ReceiptViewer url={receipt.receiptFileUrl} />
+            {receipt.status === 'Pending' && (
+              <div className="flex justify-end gap-2">
+                <button type="button" className={btnDanger} onClick={() => { setReceipt(null); open(receipt, 'Rejected'); }}>
+                  Reject
+                </button>
+                <button type="button" className={btnPrimary} onClick={() => { setReceipt(null); open(receipt, 'Approved'); }}>
+                  Approve
+                </button>
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {decision && (
         <Modal

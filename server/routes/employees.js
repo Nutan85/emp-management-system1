@@ -18,6 +18,7 @@ import { summarizeLeaves } from '../utils/leaveBalance.js';
 import { computePayroll, normalizeMonth } from '../utils/payroll.js';
 import { deleteMedia, saveUpload } from '../utils/mediaStore.js';
 import { startOfDay, toDateKey } from '../utils/time.js';
+import { assertModule, requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -131,15 +132,20 @@ async function nextEmployeeId() {
   return String(max + 1);
 }
 
-router.get('/', requireManagerOrAdmin, async (req, res, next) => {
+router.get('/', requireManagerOrAdmin, requireModule('employees'), async (req, res, next) => {
   try {
     const search = String(req.query.search || '').trim();
     const role = String(req.query.role || '').trim();
     const filter =
       req.user.role === 'manager'
-        ? { role: 'employee', managerId: req.user.id }
+        ? { role: 'employee', managerId: req.user.id, isExEmployee: { $ne: true } }
         : { role: { $in: STAFF_ROLES } };
     if (req.user.role !== 'manager' && STAFF_ROLES.includes(role)) filter.role = role;
+    if (req.query.scope === 'ex') {
+      filter.isExEmployee = true;
+    } else {
+      filter.isExEmployee = { $ne: true };
+    }
     if (search) {
       filter.$or = [
         { name: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
@@ -318,6 +324,40 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
   }
 });
 
+// Deactivate moves an employee to the Ex-Employees archive: status becomes
+// Inactive (login blocked), isExEmployee flags them out of active lists while
+// all historical attendance/payroll/report data stays intact.
+router.post('/:id/deactivate', requireAdmin, async (req, res, next) => {
+  try {
+    const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
+    if (!employee) return res.status(404).json({ message: 'Employee not found' });
+    if (LOCKED.has(employee.email)) {
+      return res.status(400).json({ message: 'The default test employee cannot be deactivated' });
+    }
+    employee.status = 'Inactive';
+    employee.isExEmployee = true;
+    employee.deactivatedAt = new Date();
+    await employee.save();
+    res.json({ employee });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/:id/reactivate', requireAdmin, async (req, res, next) => {
+  try {
+    const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
+    if (!employee) return res.status(404).json({ message: 'Employee not found' });
+    employee.status = 'Active';
+    employee.isExEmployee = false;
+    employee.deactivatedAt = null;
+    await employee.save();
+    res.json({ employee });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
     const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
@@ -402,6 +442,7 @@ router.get('/:id', async (req, res, next) => {
       .lean();
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
     const isSelf = String(employee._id) === String(req.user.id);
+    if (!isSelf) await assertModule(req.user, 'employees');
     if (req.user.role === 'employee' && !isSelf) {
       return res.status(403).json({ message: 'You can view only your own profile' });
     }

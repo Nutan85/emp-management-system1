@@ -2,24 +2,27 @@ import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Banknote, CalendarCheck, ChevronRight, ClipboardList, FileText, LayoutDashboard, ListTodo, LogOut, Menu, MessageCircle, Receipt, ScrollText, Wallet } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { usePermissions } from '../lib/permissions';
+import ModuleGate from './ModuleGate';
 import EmployeeProfileDrawer from './EmployeeProfileDrawer';
 import { Avatar } from './ui';
 
 const LINKS = [
-  { to: '/employee', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/employee/attendance', label: 'Attendance', icon: CalendarCheck },
-  { to: '/employee/tasks', label: 'My Tasks', icon: ListTodo },
-  { to: '/employee/daily-work', label: 'Daily Work', icon: FileText },
-  { to: '/employee/leave', label: 'Leave', icon: ClipboardList },
-  { to: '/employee/expenses', label: 'Expenses', icon: Receipt },
-  { to: '/employee/advance-payment', label: 'Advance Payment', icon: Banknote },
-  { to: '/employee/payment', label: 'Payment', icon: Wallet },
-  { to: '/employee/chat', label: 'Chat', icon: MessageCircle },
-  { to: '/employee/rules', label: 'Rules & Policies', icon: ScrollText },
+  { to: '/employee', label: 'Overview', module: 'dashboard', icon: LayoutDashboard, end: true },
+  { to: '/employee/attendance', module: 'attendance', label: 'Attendance', icon: CalendarCheck },
+  { to: '/employee/tasks', module: 'tasks', label: 'My Tasks', icon: ListTodo },
+  { to: '/employee/daily-work', module: 'dailyWork', label: 'Daily Work', icon: FileText },
+  { to: '/employee/leave', module: 'leaves', label: 'Leave', icon: ClipboardList },
+  { to: '/employee/expenses', module: 'expenses', label: 'Expenses', icon: Receipt },
+  { to: '/employee/advance-payment', module: 'advances', label: 'Advance Payment', icon: Banknote },
+  { to: '/employee/payment', module: 'payroll', label: 'Payment', icon: Wallet },
+  { to: '/employee/chat', module: 'chat', label: 'Chat', icon: MessageCircle },
+  { to: '/employee/rules', module: 'dashboard', label: 'Rules & Policies', icon: ScrollText },
 ];
 
 export default function EmployeeLayout() {
   const { user, logout } = useAuth();
+  const { can } = usePermissions();
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
@@ -39,7 +42,7 @@ export default function EmployeeLayout() {
         </div>
       </div>
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 pb-4">
-        {LINKS.map((link) => (
+        {LINKS.filter((link) => can(link.module)).map((link) => (
           <NavLink
             key={link.to}
             to={link.to}
@@ -100,7 +103,7 @@ export default function EmployeeLayout() {
           </button>
         </header>
         <main className="px-4 py-6 sm:px-6 lg:px-8">
-          <Outlet />
+          <ModuleGate><Outlet /></ModuleGate>
         </main>
       </div>
       <EmployeeProfileDrawer open={profileOpen} onClose={() => setProfileOpen(false)} />

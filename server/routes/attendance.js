@@ -20,9 +20,11 @@ import {
   startOfDay,
   toDateKey,
 } from '../utils/time.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
+router.use(requireModule('attendance'));
 
 function summarizeRows(rows) {
   const lateCount = rows.filter(

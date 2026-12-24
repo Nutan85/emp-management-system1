@@ -18,26 +18,29 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { usePermissions } from '../lib/permissions';
+import ModuleGate from './ModuleGate';
 import EmployeeProfileDrawer from './EmployeeProfileDrawer';
 import { Avatar } from './ui';
 
 const LINKS = [
-  { to: '/manager', label: 'Team Overview', icon: LayoutDashboard, end: true },
-  { to: '/manager/team', label: 'My Team', icon: Users },
-  { to: '/manager/attendance', label: 'Team Attendance', icon: CalendarCheck },
-  { to: '/manager/tasks', label: 'Task Management', icon: ListTodo },
-  { to: '/manager/daily-work', label: 'Daily Work', icon: FileText },
-  { to: '/manager/leaves', label: 'Leave Requests', icon: ClipboardList },
-  { to: '/manager/expenses', label: 'Expense Claims', icon: Receipt },
-  { to: '/manager/advances', label: 'Advance Requests', icon: Banknote },
-  { to: '/manager/payroll', label: 'Payroll', icon: Wallet },
-  { to: '/manager/reports', label: 'Report Section', icon: FileBarChart },
-  { to: '/manager/chat', label: 'Chat', icon: MessageCircle },
-  { to: '/manager/rules', label: 'Rules & Policies', icon: ScrollText },
+  { to: '/manager', label: 'Team Overview', module: 'dashboard', icon: LayoutDashboard, end: true },
+  { to: '/manager/team', module: 'employees', label: 'My Team', icon: Users },
+  { to: '/manager/attendance', module: 'attendance', label: 'Team Attendance', icon: CalendarCheck },
+  { to: '/manager/tasks', module: 'tasks', label: 'Task Management', icon: ListTodo },
+  { to: '/manager/daily-work', module: 'dailyWork', label: 'Daily Work', icon: FileText },
+  { to: '/manager/leaves', module: 'leaves', label: 'Leave Requests', icon: ClipboardList },
+  { to: '/manager/expenses', module: 'expenses', label: 'Expense Claims', icon: Receipt },
+  { to: '/manager/advances', module: 'advances', label: 'Advance Requests', icon: Banknote },
+  { to: '/manager/payroll', module: 'payroll', label: 'Payroll', icon: Wallet },
+  { to: '/manager/reports', module: 'reports', label: 'Report Section', icon: FileBarChart },
+  { to: '/manager/chat', module: 'chat', label: 'Chat', icon: MessageCircle },
+  { to: '/manager/rules', module: 'dashboard', label: 'Rules & Policies', icon: ScrollText },
 ];
 
 export default function ManagerLayout() {
   const { user, logout } = useAuth();
+  const { can } = usePermissions();
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
@@ -57,7 +60,7 @@ export default function ManagerLayout() {
         </div>
       </div>
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 pb-4">
-        {LINKS.map((link) => (
+        {LINKS.filter((link) => can(link.module)).map((link) => (
           <NavLink
             key={link.to}
             to={link.to}
@@ -118,7 +121,7 @@ export default function ManagerLayout() {
           </button>
         </header>
         <main className="px-4 py-6 sm:px-6 lg:px-8">
-          <Outlet />
+          <ModuleGate><Outlet /></ModuleGate>
         </main>
       </div>
       <EmployeeProfileDrawer open={profileOpen} onClose={() => setProfileOpen(false)} />

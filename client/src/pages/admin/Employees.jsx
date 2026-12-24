@@ -31,6 +31,7 @@ export default function AdminEmployees() {
   const [params] = useSearchParams();
   const [search, setSearch] = useState(params.get('q') || '');
   const [view, setView] = useState('grid');
+  const [scope, setScope] = useState('active');
   const [employees, setEmployees] = useState(null);
   const [managers, setManagers] = useState([]);
   const [filters, setFilters] = useState(null);
@@ -38,10 +39,12 @@ export default function AdminEmployees() {
   const [error, setError] = useState('');
   const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
+  const [confirm, setConfirm] = useState(null);
 
-  async function load(query = search) {
+  async function load(query = search, nextScope = scope) {
     try {
-      const data = await api(`/employees?search=${encodeURIComponent(query)}`);
+      const suffix = nextScope === 'ex' ? '&scope=ex' : '';
+      const data = await api(`/employees?search=${encodeURIComponent(query)}${suffix}`);
       setEmployees(data.employees);
     } catch (err) {
       setError(err.message);
@@ -144,13 +147,20 @@ export default function AdminEmployees() {
     }
   }
 
-  async function remove(employee) {
-    if (!window.confirm(`Remove ${employee.name} from the directory?`)) return;
+  function changeScope(next) {
+    setScope(next);
+    load(search, next);
+  }
+
+  async function confirmAction() {
+    const { type, employee } = confirm;
     try {
-      await api(`/employees/${employee._id}`, { method: 'DELETE' });
+      await api(`/employees/${employee._id}/${type}`, { method: 'POST' });
+      setConfirm(null);
       load();
     } catch (err) {
       setError(err.message);
+      setConfirm(null);
     }
   }
 
@@ -170,20 +180,36 @@ export default function AdminEmployees() {
         title="Employee Directory"
         subtitle="Staff profiles, designation, balance, and activation status."
         actions={
+          scope === 'ex' ? null : (
           <button type="button" className={btnPrimary} onClick={() => { setErrors({}); setForm({ ...EMPTY }); }}>
             <Plus size={16} /> Add Employee
           </button>
+          )
         }
       />
       <Alert>{error}</Alert>
       <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+        <div className="inline-flex shrink-0 rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+          {[['active', 'Active'], ['ex', 'Ex-Employees']].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => changeScope(value)}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+                scope === value ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <input
           className={inputClass}
-          placeholder="Search name, email, ID, designation"
+          placeholder={scope === 'ex' ? 'Search ex-employees…' : 'Search name, email, ID, designation'}
           value={search}
           onChange={(event) => {
             setSearch(event.target.value);
-            load(event.target.value);
+            load(event.target.value, scope);
           }}
         />
         <div className="flex gap-2">
@@ -231,7 +257,11 @@ export default function AdminEmployees() {
                   {['Active', 'Pending', 'Inactive'].map((status) => <option key={status}>{status}</option>)}
                 </select>
                 <button type="button" className={btnGhost} onClick={() => edit(employee)}>Edit</button>
-                <button type="button" className={btnDanger} onClick={() => remove(employee)}>Delete</button>
+                {scope === 'ex' ? (
+                  <button type="button" className={btnPrimary} onClick={() => setConfirm({ type: 'reactivate', employee })}>Reactivate</button>
+                ) : (
+                  <button type="button" className={btnDanger} onClick={() => setConfirm({ type: 'deactivate', employee })}>Deactivate</button>
+                )}
               </div>
             </article>
           ))}
@@ -265,13 +295,55 @@ export default function AdminEmployees() {
                   <td className="px-4 py-3">{inr(employee.balance)}</td>
                   <td className="px-4 py-3"><Badge value={employee.status} /></td>
                   <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
-                    <button type="button" className={btnGhost} onClick={() => edit(employee)}>Edit</button>
+                    <div className="flex gap-2">
+                      <button type="button" className={btnGhost} onClick={() => edit(employee)}>Edit</button>
+                      {scope === 'ex' ? (
+                        <button type="button" className={btnPrimary} onClick={() => setConfirm({ type: 'reactivate', employee })}>Reactivate</button>
+                      ) : (
+                        <button type="button" className={btnDanger} onClick={() => setConfirm({ type: 'deactivate', employee })}>Deactivate</button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+
+      {confirm && (
+        <Modal
+          title={confirm.type === 'deactivate' ? 'Deactivate employee' : 'Reactivate employee'}
+          onClose={() => setConfirm(null)}
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              {confirm.type === 'deactivate' ? (
+                <>
+                  <span className="font-semibold text-slate-900">{confirm.employee.name}</span> will be moved to{' '}
+                  <span className="font-semibold text-slate-900">Ex-Employees</span> and deactivated. They will be signed out,
+                  hidden from the active directory and dropdowns, and can no longer log in. Their attendance, payroll and
+                  report history stays intact, and you can reactivate them anytime from the Ex-Employees tab.
+                </>
+              ) : (
+                <>
+                  <span className="font-semibold text-slate-900">{confirm.employee.name}</span> will be restored to the active
+                  directory with <span className="font-semibold text-slate-900">Active</span> status and can log in again.
+                </>
+              )}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={btnGhost} onClick={() => setConfirm(null)}>Cancel</button>
+              <button
+                type="button"
+                className={confirm.type === 'deactivate' ? btnDanger : btnPrimary}
+                onClick={confirmAction}
+              >
+                {confirm.type === 'deactivate' ? 'Deactivate' : 'Reactivate'}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {form && (

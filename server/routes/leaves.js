@@ -6,9 +6,11 @@ import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { eachDay, parseDateInput } from '../utils/time.js';
 import { leaveDays, summarizeLeaves } from '../utils/leaveBalance.js';
 import { assertTeamEmployee, assertTeamRecord, recordFilter } from '../utils/team.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
+router.use(requireModule('leaves'));
 
 const TYPES = ['Casual Leave', 'Sick Leave', 'Comp Off', 'Earned Leave'];
 

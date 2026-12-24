@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, Printer } from 'lucide-react';
+import { Download, Eye, Printer } from 'lucide-react';
 import { api } from '../../api';
-import { Badge, PageHeader, Spinner, btnGhost, btnPrimary, inputClass, labelClass } from '../../components/ui';
+import { Badge, Modal, PageHeader, Spinner, btnGhost, btnPrimary, inputClass, labelClass } from '../../components/ui';
 import { inr, prettyDate } from '../../lib/format';
 
 const TYPES = [
@@ -45,6 +45,7 @@ export default function AdminReports() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const requestSeq = useRef(0);
 
   useEffect(() => {
@@ -117,20 +118,6 @@ export default function AdminReports() {
     window.print();
   }
 
-  const kpis = isMonthly
-    ? [
-        ['Total Employees', report.totals.employees],
-        ['Total Present Days', report.totals.presentDays],
-        ['Total Absent Days', report.totals.absentDays],
-        ['Total Half Days', report.totals.halfDays],
-        ['Total Overtime Hours', report.totals.overtimeHours],
-        ['Total Monthly Salary', inr(report.totals.monthlySalary)],
-        ['Total Actual Payable', inr(report.totals.actualSalary)],
-      ]
-    : [];
-
-  const columns = report?.rows?.[0] ? Object.keys(report.rows[0]) : [];
-
   return (
     <div>
       <PageHeader
@@ -192,6 +179,11 @@ export default function AdminReports() {
             </div>
           )}
           {report && (
+            <button type="button" className={btnGhost} onClick={() => setPreviewOpen(true)}>
+              <Eye size={15} /> Preview
+            </button>
+          )}
+          {report && (
             <button type="button" className={btnGhost} onClick={() => window.print()}>
               <Printer size={15} /> Print
             </button>
@@ -201,8 +193,66 @@ export default function AdminReports() {
 
       {!report ? (
         error ? null : <Spinner />
-      ) : isMonthly ? (
+      ) : (
         <div className="print-area mt-4">
+          <ReportContent report={report} />
+        </div>
+      )}
+
+      {report && previewOpen && (
+        <Modal title="Report preview" onClose={() => setPreviewOpen(false)} wide>
+          <ReportContent report={report} />
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function ReportContent({ report }) {
+  const isMonthly = report.reportType === 'monthly-employee';
+  const kpis = isMonthly
+    ? [
+        ['Total Employees', report.totals.employees],
+        ['Total Present Days', report.totals.presentDays],
+        ['Total Absent Days', report.totals.absentDays],
+        ['Total Half Days', report.totals.halfDays],
+        ['Total Overtime Hours', report.totals.overtimeHours],
+        ['Total Monthly Salary', inr(report.totals.monthlySalary)],
+        ['Total Actual Payable', inr(report.totals.actualSalary)],
+      ]
+    : [];
+  const columns = report?.rows?.[0] ? Object.keys(report.rows[0]) : [];
+
+  if (!isMonthly) {
+    return <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <table className="min-w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <tr>
+                {columns.map((column) => (
+                  <th key={column} className="px-4 py-3 font-semibold">{labelize(column)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {report.rows.map((row, index) => (
+                <tr key={index} className="border-t border-slate-100">
+                  {columns.map((column) => (
+                    <td key={column} className="px-4 py-3 whitespace-nowrap">
+                      {renderCell(column, row[column])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              {report.rows.length === 0 && (
+                <tr><td className="px-4 py-8 text-slate-400" colSpan={Math.max(columns.length, 1)}>No rows for these filters.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+  }
+
+  return (
+    <>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-end justify-between gap-2">
               <div>
@@ -283,35 +333,8 @@ export default function AdminReports() {
           <p className="mt-3 text-[11px] text-slate-400">
             Actual Salary = Gross Pay (basic + HRA + allowances + overtime) − attendance deduction (absent/half-day/late) − approved advance installments − other deductions.
           </p>
-        </div>
-      ) : (
-        <div className="print-area mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <table className="min-w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <tr>
-                {columns.map((column) => (
-                  <th key={column} className="px-4 py-3 font-semibold">{labelize(column)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {report.rows.map((row, index) => (
-                <tr key={index} className="border-t border-slate-100">
-                  {columns.map((column) => (
-                    <td key={column} className="px-4 py-3 whitespace-nowrap">
-                      {renderCell(column, row[column])}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-              {report.rows.length === 0 && (
-                <tr><td className="px-4 py-8 text-slate-400" colSpan={Math.max(columns.length, 1)}>No rows for these filters.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
+        
+    </>
   );
 }
 

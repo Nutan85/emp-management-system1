@@ -11,9 +11,11 @@ import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { chatUpload } from '../middleware/chatUpload.js';
 import { refId } from '../utils/team.js';
 import { saveUpload } from '../utils/mediaStore.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
+router.use(requireModule('chat'));
 
 const SENDER_FIELDS = 'name role designation profilePhoto employeeId employeeCode';
 const STAFF_ROLES = ['employee', 'manager', 'admin'];
@@ -332,7 +334,7 @@ async function buildMessage(req, roomId) {
 router.get('/users', async (req, res, next) => {
   try {
     const search = cleanText(req.query.search, 80);
-    const filter = { role: { $in: STAFF_ROLES } };
+    const filter = { role: { $in: STAFF_ROLES }, isExEmployee: { $ne: true } };
     if (search) {
       const rx = new RegExp(escapeRegex(search), 'i');
       filter.$or = [

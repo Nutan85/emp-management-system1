@@ -36,6 +36,8 @@ const userSchema = new mongoose.Schema(
     biometricDevice: { type: String, default: 'BIO-MUM-01', trim: true },
     profilePhoto: { type: String, default: '', trim: true },
     status: { type: String, enum: ['Active', 'Pending', 'Inactive'], default: 'Active' },
+    isExEmployee: { type: Boolean, default: false },
+    deactivatedAt: { type: Date, default: null },
   },
   {
     timestamps: true,

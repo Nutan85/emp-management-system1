@@ -8,9 +8,11 @@ import { EXPENSE_OPEN_DAYS, SPECIAL_APPROVAL_CODE, expenseAgeDays } from '../uti
 import { DEFAULT_PROJECTS } from '../utils/projects.js';
 import { assertTeamEmployee, assertTeamRecord, recordFilter } from '../utils/team.js';
 import { saveUpload } from '../utils/mediaStore.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
+router.use(requireModule('expenses'));
 
 const CATEGORIES = ['Travel', 'Food', 'Supplies', 'Loan', 'Other'];
 

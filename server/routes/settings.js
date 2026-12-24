@@ -3,6 +3,7 @@ import Branch, { DEFAULT_BRANCHES } from '../models/Branch.js';
 import CompanySettings from '../models/CompanySettings.js';
 import Master from '../models/Master.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { getPermissions, invalidatePermissionsCache, sanitizePermissionsMatrix } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -36,7 +37,7 @@ const EDITABLE_FIELDS = [
 ];
 
 const SYSTEM_KEYS = ['_id', 'updatedBy', 'createdAt', 'updatedAt', '__v'];
-const SERIALIZED_KEYS = new Set([...EDITABLE_FIELDS, ...SYSTEM_KEYS]);
+const SERIALIZED_KEYS = new Set([...EDITABLE_FIELDS, 'permissions', ...SYSTEM_KEYS]);
 
 function serializeSettings(settings) {
   const obj = typeof settings.toObject === 'function' ? settings.toObject() : { ...settings };
@@ -162,6 +163,29 @@ router.delete('/branches/:id', requireAdmin, async (req, res, next) => {
     const branch = await Branch.findByIdAndDelete(req.params.id);
     if (!branch) return res.status(404).json({ message: 'Branch not found' });
     res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ---- Permissions matrix (module access for manager & employee roles) ----
+
+router.get('/permissions', async (_req, res, next) => {
+  try {
+    res.json({ permissions: await getPermissions() });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.put('/permissions', requireAdmin, async (req, res, next) => {
+  try {
+    const settings = await getOrCreateSettings();
+    settings.permissions = sanitizePermissionsMatrix(req.body);
+    settings.updatedBy = req.user.id;
+    await settings.save();
+    invalidatePermissionsCache();
+    res.json({ permissions: await getPermissions() });
   } catch (error) {
     next(error);
   }

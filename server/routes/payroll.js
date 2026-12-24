@@ -6,9 +6,11 @@ import { upload } from '../middleware/upload.js';
 import { buildSalarySlip, computePayroll, normalizeMonth } from '../utils/payroll.js';
 import { assertTeamEmployee, employeeScope } from '../utils/team.js';
 import { saveUpload } from '../utils/mediaStore.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
+router.use(requireModule('payroll'));
 
 function payrollFields(snapshot) {
   const { monthLabel, ...fields } = snapshot;

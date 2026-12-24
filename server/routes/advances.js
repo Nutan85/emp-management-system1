@@ -4,9 +4,11 @@ import User from '../models/User.js';
 import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { parseDateInput } from '../utils/time.js';
 import { assertTeamEmployee, recordFilter } from '../utils/team.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
+router.use(requireModule('advances'));
 
 function summarize(advances) {
   const summary = {

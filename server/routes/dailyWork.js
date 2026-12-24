@@ -5,9 +5,11 @@ import User from '../models/User.js';
 import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { parseDateInput, toDateKey } from '../utils/time.js';
 import { assertTeamEmployee, assertTeamRecord, recordFilter } from '../utils/team.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth);
+router.use(requireModule('dailyWork'));
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const POPULATE = [

@@ -10,9 +10,11 @@ import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { employeeScope } from '../utils/team.js';
 import { startOfDay } from '../utils/time.js';
 import { computePayroll, monthBounds, monthLabel, normalizeMonth } from '../utils/payroll.js';
+import { requireModule } from '../utils/permissions.js';
 
 const router = Router();
 router.use(requireAuth, requireManagerOrAdmin);
+router.use(requireModule('reports'));
 
 router.get('/filters', async (req, res, next) => {
   try {
