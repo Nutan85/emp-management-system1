@@ -25,4 +25,7 @@ const expenseSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+expenseSchema.index({ employeeId: 1, status: 1 });
+expenseSchema.index({ status: 1, createdAt: -1 });
+
 export default mongoose.model('Expense', expenseSchema);

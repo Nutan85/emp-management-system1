@@ -1886,14 +1886,16 @@ export default function ChatPage() {
                   >
                     <UserPlus size={13} /> New chat
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => openModal({ type: 'group' })}
-                    className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-800"
-                    title="Create a group chat"
-                  >
-                    <Plus size={13} /> Group
-                  </button>
+                  {['admin', 'manager'].includes(user?.role) && (
+                    <button
+                      type="button"
+                      onClick={() => openModal({ type: 'group' })}
+                      className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-800"
+                      title="Create a group chat"
+                    >
+                      <Plus size={13} /> Group
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="relative">

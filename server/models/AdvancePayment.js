@@ -19,4 +19,7 @@ const advancePaymentSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+advancePaymentSchema.index({ employeeId: 1, status: 1 });
+advancePaymentSchema.index({ status: 1, requiredDate: 1 });
+
 export default mongoose.model('AdvancePayment', advancePaymentSchema);

@@ -142,8 +142,8 @@ router.get('/me', async (req, res, next) => {
       const [year, month] = req.query.month.split('-').map(Number);
       filter.date = { $gte: new Date(year, month - 1, 1), $lt: new Date(year, month, 1) };
     }
-    const logs = await Attendance.find(filter).sort({ date: -1 }).limit(req.query.month ? 32 : 90);
-    const todayRecord = await Attendance.findOne({ employeeId: req.user.id, date: startOfDay() });
+    const logs = await Attendance.find(filter).sort({ date: -1 }).limit(req.query.month ? 32 : 90).lean();
+    const todayRecord = await Attendance.findOne({ employeeId: req.user.id, date: startOfDay() }).lean();
     const monthKey = /^\d{4}-\d{2}$/.test(req.query.month || '')
       ? req.query.month
       : `${startOfDay().getFullYear()}-${String(startOfDay().getMonth() + 1).padStart(2, '0')}`;
@@ -155,7 +155,7 @@ router.get('/me', async (req, res, next) => {
       : await Attendance.find({
           employeeId: req.user.id,
           date: { $gte: monthStart, $lt: monthEnd },
-        });
+        }).lean();
     const summary = summarizeRows(
       monthLogs.map((log) => ({ date: log.date, status: log.status, attendance: log })),
     );

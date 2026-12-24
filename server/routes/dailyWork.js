@@ -42,8 +42,8 @@ router.post('/', async (req, res, next) => {
     const summary = text(req.body.summary || req.body.workDone);
     if (!summary) return res.status(400).json({ message: 'Describe the work you completed' });
     const hoursSpent = Number(req.body.hoursSpent);
-    if (req.body.hoursSpent !== undefined && req.body.hoursSpent !== '' && (!Number.isFinite(hoursSpent) || hoursSpent < 0 || hoursSpent > 24)) {
-      return res.status(400).json({ message: 'Hours spent must be between 0 and 24' });
+    if (req.body.hoursSpent === undefined || req.body.hoursSpent === '' || !Number.isFinite(hoursSpent) || hoursSpent < 0 || hoursSpent > 24) {
+      return res.status(400).json({ message: 'Hours spent is required and must be between 0 and 24' });
     }
 
     const employee = await User.findById(req.user.id).select('managerId');

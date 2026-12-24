@@ -5,7 +5,7 @@ import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { Alert, Modal, btnGhost, btnPrimary, inputClass, labelClass } from './ui';
 
-function PasswordForm({ onDone }) {
+export function PasswordForm({ onDone }) {
   const { refresh } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');

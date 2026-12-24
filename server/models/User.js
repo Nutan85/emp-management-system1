@@ -49,6 +49,8 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ employeeCode: 1 }, { unique: true, sparse: true });
+userSchema.index({ managerId: 1, status: 1 });
+userSchema.index({ role: 1, status: 1 });
 
 // employeeCode is the admin-facing human-readable code; employeeId remains the
 // compatibility field used throughout existing records and seed data.

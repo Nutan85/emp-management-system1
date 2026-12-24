@@ -40,7 +40,6 @@ export default function AdminReports() {
     managerId: '',
     branch: '',
     department: '',
-    biometricDevice: '',
     salaryTemplate: '',
   });
   const [report, setReport] = useState(null);
@@ -136,7 +135,7 @@ export default function AdminReports() {
       <PageHeader
         eyebrow="Insights"
         title="Report Section"
-        subtitle="Filter payroll, attendance, leave, and expenses by employee, branch, department, device, and salary template."
+        subtitle="Filter payroll, attendance, leave, and expenses by employee, branch, department, and salary template."
       />
       {error && <p className="mb-4 text-sm text-rose-600">{error}</p>}
       <form onSubmit={generate} className="no-print grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-3">
@@ -168,7 +167,6 @@ export default function AdminReports() {
         )}
         <Select label="Select Branch" value={query.branch} onChange={(value) => setQuery({ ...query, branch: value })} options={options(filters?.branches)} />
         <Select label="Select Department" value={query.department} onChange={(value) => setQuery({ ...query, department: value })} options={options(filters?.departments)} />
-        <Select label="Select Biometric Device" value={query.biometricDevice} onChange={(value) => setQuery({ ...query, biometricDevice: value })} options={options(filters?.devices)} />
         <Select label="Select Salary Template" value={query.salaryTemplate} onChange={(value) => setQuery({ ...query, salaryTemplate: value })} options={options(filters?.templates)} />
         <div className="md:col-span-3 flex flex-wrap items-center gap-3">
           <button className={btnPrimary} type="submit" disabled={loading}>

@@ -91,6 +91,7 @@ export default function EmployeeDailyWork() {
               <input
                 type="date"
                 className={inputClass}
+                required
                 max={todayInput()}
                 value={form.date}
                 onChange={(event) => setForm({ ...form, date: event.target.value })}
@@ -102,6 +103,7 @@ export default function EmployeeDailyWork() {
                 min="0"
                 max="24"
                 step="0.5"
+                required
                 className={inputClass}
                 placeholder="e.g. 8"
                 value={form.hoursSpent}

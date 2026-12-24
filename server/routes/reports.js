@@ -5,6 +5,7 @@ import AdvancePayment from '../models/AdvancePayment.js';
 import Leave from '../models/Leave.js';
 import Expense from '../models/Expense.js';
 import Master from '../models/Master.js';
+import Branch from '../models/Branch.js';
 import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
 import { employeeScope } from '../utils/team.js';
 import { startOfDay } from '../utils/time.js';
@@ -15,20 +16,24 @@ router.use(requireAuth, requireManagerOrAdmin);
 
 router.get('/filters', async (req, res, next) => {
   try {
-    const [employees, managers, masters] = await Promise.all([
-      User.find(employeeScope(req.user, req.query.managerId)).sort({ name: 1 }).select('name employeeId'),
-      req.user.role === 'admin' ? User.find({ role: 'manager' }).sort({ name: 1 }).select('name employeeId') : [],
-      Master.find({ isActive: true }),
+    const [employees, managers, masters, branches] = await Promise.all([
+      User.find(employeeScope(req.user, req.query.managerId))
+        .sort({ name: 1 })
+        .select('name employeeId')
+        .lean(),
+      req.user.role === 'admin'
+        ? User.find({ role: 'manager' }).sort({ name: 1 }).select('name employeeId').lean()
+        : [],
+      Master.find({ isActive: true }).select('type name code').lean(),
+      Branch.find({ isActive: { $ne: false } }).select('name').sort({ createdAt: 1 }).lean(),
     ]);
     const names = (type) => masters.filter((item) => item.type === type).map((item) => item.name);
-    const codes = (type) =>
-      masters.filter((item) => item.type === 'biometric-device').map((item) => item.code || item.name);
     res.json({
       employees,
       managers,
-      branches: names('branch'),
+      branches: branches.map((branch) => branch.name),
       departments: names('department'),
-      devices: [...new Set(codes('biometric-device').filter(Boolean))],
+      devices: [...new Set(masters.filter((item) => item.type === 'biometric-device').map((item) => item.code || item.name).filter(Boolean))],
       templates: names('salary-template'),
     });
   } catch (error) {
@@ -146,13 +151,13 @@ router.get('/', async (req, res, next) => {
     if (req.query.department) filter.department = req.query.department;
     if (req.query.biometricDevice) filter.biometricDevice = req.query.biometricDevice;
     if (req.query.salaryTemplate) filter.salaryTemplate = req.query.salaryTemplate;
-    const employees = await User.find(filter).sort({ employeeId: 1 });
+    const employees = await User.find(filter).sort({ employeeId: 1 }).select('-password').lean();
     const ids = employees.map((employee) => employee._id);
 
     if (reportType === 'attendance-summary') {
       const since = startOfDay(new Date());
       since.setDate(since.getDate() - 30);
-      const logs = await Attendance.find({ employeeId: { $in: ids }, date: { $gte: since } });
+      const logs = await Attendance.find({ employeeId: { $in: ids }, date: { $gte: since } }).lean();
       const rows = employees.map((employee) => {
         const mine = logs.filter((log) => String(log.employeeId) === String(employee._id));
         return {
@@ -171,7 +176,7 @@ router.get('/', async (req, res, next) => {
     }
 
     if (reportType === 'leave-summary') {
-      const leaves = await Leave.find({ employeeId: { $in: ids } }).sort({ createdAt: -1 });
+      const leaves = await Leave.find({ employeeId: { $in: ids } }).sort({ createdAt: -1 }).lean();
       const rows = leaves.map((leave) => {
         const employee = employees.find((item) => String(item._id) === String(leave.employeeId));
         return {
@@ -189,7 +194,7 @@ router.get('/', async (req, res, next) => {
     }
 
     if (reportType === 'expense-summary') {
-      const expenses = await Expense.find({ employeeId: { $in: ids } }).sort({ createdAt: -1 });
+      const expenses = await Expense.find({ employeeId: { $in: ids } }).sort({ createdAt: -1 }).lean();
       const rows = expenses.map((expense) => {
         const employee = employees.find((item) => String(item._id) === String(expense.employeeId));
         return {

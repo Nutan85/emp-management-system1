@@ -18,7 +18,7 @@ function shiftDay(offset) {
 
 router.get('/admin', requireAuth, requireAdmin, async (_req, res, next) => {
   try {
-    const staff = await User.find({ role: 'employee', status: 'Active', salary: { $gt: 0 } }).sort({ name: 1 });
+    const staff = await User.find({ role: 'employee', status: 'Active', salary: { $gt: 0 } }).sort({ name: 1 }).select('-password').lean();
     const payroll = staff.reduce(
       (sum, person) => {
         sum.staffCount += 1;
@@ -34,8 +34,8 @@ router.get('/admin', requireAuth, requireAdmin, async (_req, res, next) => {
 
     const today = startOfDay();
     const tomorrow = shiftDay(1);
-    const active = await User.find({ role: 'employee', status: 'Active' });
-    const todayLogs = await Attendance.find({ date: { $gte: today, $lt: tomorrow } });
+    const active = await User.find({ role: 'employee', status: 'Active' }).select('_id').lean();
+    const todayLogs = await Attendance.find({ date: { $gte: today, $lt: tomorrow } }).select('employeeId status').lean();
     const byEmployee = new Map(todayLogs.map((log) => [String(log.employeeId), log.status]));
     const statuses = active.map((person) => byEmployee.get(String(person._id)) || 'Absent');
     const attendance = {
@@ -47,21 +47,29 @@ router.get('/admin', requireAuth, requireAdmin, async (_req, res, next) => {
       onLeave: statuses.filter((status) => status === 'On Leave').length,
     };
 
+    const weekStart = shiftDay(-6);
+    const weekLogs = await Attendance.find({ date: { $gte: weekStart, $lt: tomorrow } })
+      .select('date status')
+      .lean();
+    const logsByDay = new Map();
+    for (const log of weekLogs) {
+      const key = toDateKey(log.date);
+      if (!logsByDay.has(key)) logsByDay.set(key, []);
+      logsByDay.get(key).push(log.status);
+    }
     const trend = [];
     for (let offset = 6; offset >= 0; offset -= 1) {
       const day = shiftDay(-offset);
-      const next = new Date(day);
-      next.setDate(next.getDate() + 1);
-      const logs = await Attendance.find({ date: { $gte: day, $lt: next } });
+      const statuses = logsByDay.get(toDateKey(day)) || [];
       trend.push({
         date: day.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-        present: logs.filter((log) => ['Present', 'Late Commers', 'Half Day'].includes(log.status)).length,
-        absent: logs.filter((log) => log.status === 'Absent').length,
-        leave: logs.filter((log) => log.status === 'On Leave').length,
+        present: statuses.filter((status) => ['Present', 'Late Commers', 'Half Day'].includes(status)).length,
+        absent: statuses.filter((status) => status === 'Absent').length,
+        leave: statuses.filter((status) => status === 'On Leave').length,
       });
     }
 
-    const expenses = await Expense.find({ status: { $ne: 'Rejected' } });
+    const expenses = await Expense.find({ status: { $ne: 'Rejected' } }).select('category amount').lean();
     const bucket = {};
     for (const expense of expenses) {
       bucket[expense.category] = (bucket[expense.category] || 0) + expense.amount;
@@ -99,11 +107,11 @@ router.get('/admin', requireAuth, requireAdmin, async (_req, res, next) => {
 router.get('/manager', requireAuth, async (req, res, next) => {
   try {
     if (req.user.role !== 'manager') return res.status(403).json({ message: 'Manager access required' });
-    const team = await User.find({ role: 'employee', managerId: req.user.id, status: 'Active' }).sort({ name: 1 });
+    const team = await User.find({ role: 'employee', managerId: req.user.id, status: 'Active' }).sort({ name: 1 }).select('-password').lean();
     const ids = team.map((person) => person._id);
     const today = startOfDay();
     const tomorrow = shiftDay(1);
-    const todayLogs = await Attendance.find({ employeeId: { $in: ids }, date: { $gte: today, $lt: tomorrow } });
+    const todayLogs = await Attendance.find({ employeeId: { $in: ids }, date: { $gte: today, $lt: tomorrow } }).select('employeeId status date').lean();
     const byEmployee = new Map(todayLogs.map((log) => [String(log.employeeId), log]));
     const rows = team.map((person) => {
       const attendance = byEmployee.get(String(person._id)) || null;
@@ -111,17 +119,25 @@ router.get('/manager', requireAuth, async (req, res, next) => {
     });
     const count = (status) => rows.filter((row) => row.status === status).length;
 
+    const weekStart = shiftDay(-6);
+    const weekLogs = await Attendance.find({ employeeId: { $in: ids }, date: { $gte: weekStart, $lt: tomorrow } })
+      .select('date status')
+      .lean();
+    const logsByDay = new Map();
+    for (const log of weekLogs) {
+      const key = toDateKey(log.date);
+      if (!logsByDay.has(key)) logsByDay.set(key, []);
+      logsByDay.get(key).push(log.status);
+    }
     const trend = [];
     for (let offset = 6; offset >= 0; offset -= 1) {
       const day = shiftDay(-offset);
-      const next = new Date(day);
-      next.setDate(next.getDate() + 1);
-      const logs = await Attendance.find({ employeeId: { $in: ids }, date: { $gte: day, $lt: next } });
+      const statuses = logsByDay.get(toDateKey(day)) || [];
       trend.push({
         date: day.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-        present: logs.filter((log) => ['Present', 'Late Commers', 'Half Day'].includes(log.status)).length,
-        absent: logs.filter((log) => log.status === 'Absent').length,
-        leave: logs.filter((log) => log.status === 'On Leave').length,
+        present: statuses.filter((status) => ['Present', 'Late Commers', 'Half Day'].includes(status)).length,
+        absent: statuses.filter((status) => status === 'Absent').length,
+        leave: statuses.filter((status) => status === 'On Leave').length,
       });
     }
 
@@ -172,10 +188,10 @@ router.get('/employee', requireAuth, async (req, res, next) => {
   try {
     if (req.user.role !== 'employee') return res.status(403).json({ message: 'Employee access required' });
     const [tasks, leaves, expenses, logs] = await Promise.all([
-      Task.find({ employeeId: req.user.id }),
-      Leave.find({ employeeId: req.user.id }),
-      Expense.find({ employeeId: req.user.id }).sort({ createdAt: -1 }),
-      Attendance.find({ employeeId: req.user.id }).sort({ date: -1 }).limit(14),
+      Task.find({ employeeId: req.user.id }).lean(),
+      Leave.find({ employeeId: req.user.id }).lean(),
+      Expense.find({ employeeId: req.user.id }).sort({ createdAt: -1 }).lean(),
+      Attendance.find({ employeeId: req.user.id }).sort({ date: -1 }).limit(14).lean(),
     ]);
     const today = logs.find((log) => toDateKey(log.date) === toDateKey(new Date())) || null;
     res.json({

@@ -100,10 +100,23 @@ async function resolveManagerId(value) {
   return manager._id;
 }
 
+const NUMERIC_LABELS = {
+  salary: 'Payable salary',
+  oldBalance: 'Old balance',
+  loan: 'Loan',
+  deduction: 'Deduction',
+};
+
 function money(body, current = {}) {
   const read = (field) => {
-    if (body[field] === undefined || body[field] === '') return Number(current[field]) || 0;
-    return Number(body[field]) || 0;
+    if (body[field] === undefined || body[field] === null || body[field] === '') {
+      return Number(current[field]) || 0;
+    }
+    const value = Number(body[field]);
+    if (!Number.isFinite(value)) {
+      throw Object.assign(new Error(`${NUMERIC_LABELS[field] || field} must be a valid number`), { status: 400 });
+    }
+    return value;
   };
   const salary = read('salary');
   const oldBalance = read('oldBalance');
@@ -136,7 +149,7 @@ router.get('/', requireManagerOrAdmin, async (req, res, next) => {
         { designation: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
       ];
     }
-    const employees = await User.find(filter).sort({ employeeId: 1 });
+    const employees = await User.find(filter).sort({ employeeId: 1 }).select('-password').lean();
     res.json({ employees });
   } catch (error) {
     next(error);
@@ -147,10 +160,36 @@ router.post('/', requireAdmin, async (req, res, next) => {
   try {
     const name = String(req.body.name || '').trim();
     const email = String(req.body.email || '').toLowerCase().trim();
-    const password = String(req.body.password || 'Employee@123');
-    const role = STAFF_ROLES.includes(req.body.role) ? req.body.role : 'employee';
+    const password = String(req.body.password || '');
+    const role = req.body.role;
+    if (!STAFF_ROLES.includes(role)) return res.status(400).json({ message: 'Role is required' });
     if (!name || !email) return res.status(400).json({ message: 'Name and email are required' });
-    if (password.length < 6) return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Enter a valid email address' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ message: 'Temporary password is required (at least 6 characters)' });
+    }
+    const requiredText = [
+      ['Phone', req.body.phone],
+      ['Designation', req.body.designation],
+      ['Branch', req.body.branch],
+      ['Work location', req.body.location],
+      ['Department', req.body.department],
+      ['Salary template', req.body.salaryTemplate],
+    ];
+    for (const [label, value] of requiredText) {
+      if (!String(value || '').trim()) return res.status(400).json({ message: `${label} is required` });
+    }
+    if (!['Active', 'Pending', 'Inactive'].includes(req.body.status)) {
+      return res.status(400).json({ message: 'Status is required' });
+    }
+    if (role === 'employee' && !String(req.body.managerId || '').trim()) {
+      return res.status(400).json({ message: 'Reporting manager is required for employees' });
+    }
+    if (req.body.salary === undefined || req.body.salary === '' || !Number.isFinite(Number(req.body.salary)) || Number(req.body.salary) < 0) {
+      return res.status(400).json({ message: 'Payable salary is required and must be 0 or more' });
+    }
     const requestedCode = String(req.body.employeeCode ?? req.body.employeeId ?? '').trim();
     const employeeCode = normalizeEmployeeCode(requestedCode || (await nextEmployeeId()));
     await assertEmployeeCodeAvailable(employeeCode);
@@ -196,6 +235,26 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
   try {
     const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
     if (!employee) return res.status(404).json({ message: 'User not found' });
+    const REQUIRED_LABELS = {
+      name: 'Name',
+      phone: 'Phone',
+      designation: 'Designation',
+      branch: 'Branch',
+      location: 'Work location',
+      department: 'Department',
+      salaryTemplate: 'Salary template',
+    };
+    for (const [field, label] of Object.entries(REQUIRED_LABELS)) {
+      if (req.body[field] !== undefined && !String(req.body[field] ?? '').trim()) {
+        return res.status(400).json({ message: `${label} cannot be empty` });
+      }
+    }
+    if (
+      req.body.salary !== undefined &&
+      (req.body.salary === '' || !Number.isFinite(Number(req.body.salary)) || Number(req.body.salary) < 0)
+    ) {
+      return res.status(400).json({ message: 'Payable salary must be a valid amount of 0 or more' });
+    }
     const editable = [
       'name',
       'designation',
@@ -239,6 +298,9 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
     if (req.body.managerId !== undefined || req.body.role !== undefined) {
       employee.managerId =
         employee.role === 'employee' ? await resolveManagerId(req.body.managerId) : null;
+      if (employee.role === 'employee' && !employee.managerId) {
+        return res.status(400).json({ message: 'Reporting manager is required for employees' });
+      }
     }
     Object.assign(employee, money(req.body, employee));
     if (req.body.password) {
@@ -335,7 +397,9 @@ router.get('/:id', async (req, res, next) => {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: 'Invalid employee id' });
     }
-    const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
+    const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } })
+      .select('-password')
+      .lean();
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
     const isSelf = String(employee._id) === String(req.user.id);
     if (req.user.role === 'employee' && !isSelf) {

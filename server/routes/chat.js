@@ -427,6 +427,9 @@ router.get('/rooms', async (req, res, next) => {
 
 router.post('/rooms', async (req, res, next) => {
   try {
+    if (!['admin', 'manager'].includes(req.user.role)) {
+      throw httpError(403, 'Only admins and managers can create groups');
+    }
     const name = normalizeGroupName(req.body.name);
     const selected = parseMemberIds(req.body.memberIds);
     const memberIds = [...new Set([String(req.user.id), ...selected])];

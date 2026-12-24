@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Building2, CheckCircle2, Landmark, Mail, MapPin, Pencil, Phone, Plus, Save, Trash2 } from 'lucide-react';
+import { Building2, CheckCircle2, KeyRound, Landmark, Mail, MapPin, Pencil, Phone, Plus, Save, Trash2, Users } from 'lucide-react';
 import { api } from '../../api';
 import { Alert, Modal, PageHeader, Spinner, btnDanger, btnGhost, btnPrimary, inputClass } from '../../components/ui';
+import { PasswordForm } from '../../components/PasswordChange';
 
 const SECTIONS = [
   {
@@ -123,11 +124,67 @@ function BranchModal({ branch, onClose, onSaved }) {
   );
 }
 
+const EMPTY_DEPARTMENT = { name: '', code: '', description: '' };
+
+function DepartmentModal({ department, onClose, onSaved }) {
+  const [form, setForm] = useState({
+    name: department?.name || '',
+    code: department?.code || '',
+    description: department?.description || '',
+  });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      if (department?._id) {
+        await api(`/settings/departments/${department._id}`, { method: 'PUT', body: form });
+      } else {
+        await api('/settings/departments', { method: 'POST', body: form });
+      }
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={department?._id ? 'Edit department' : 'Add department'} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <Alert>{error}</Alert>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-500">Department name</span>
+          <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputClass} required />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-500">Code (optional)</span>
+          <input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} className={inputClass} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-500">Description (optional)</span>
+          <textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inputClass} />
+        </label>
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btnGhost} onClick={onClose}>Cancel</button>
+          <button type="submit" className={btnPrimary} disabled={busy}>{busy ? 'Saving…' : 'Save department'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export default function AdminSettings() {
   const [settings, setSettings] = useState(null);
   const [form, setForm] = useState({});
   const [branches, setBranches] = useState(null);
+  const [departments, setDepartments] = useState(null);
   const [branchModal, setBranchModal] = useState(null);
+  const [deptModal, setDeptModal] = useState(null);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -135,6 +192,12 @@ export default function AdminSettings() {
   function loadBranches() {
     return api('/settings/branches')
       .then((data) => setBranches(data.branches || []))
+      .catch((err) => setError(err.message));
+  }
+
+  function loadDepartments() {
+    return api('/settings/departments')
+      .then((data) => setDepartments(data.departments || []))
       .catch((err) => setError(err.message));
   }
 
@@ -150,6 +213,7 @@ export default function AdminSettings() {
       })
       .catch((err) => setError(err.message));
     loadBranches();
+    loadDepartments();
   }, []);
 
   function update(key, value) {
@@ -178,6 +242,16 @@ export default function AdminSettings() {
     try {
       await api(`/settings/branches/${branch._id}`, { method: 'DELETE' });
       await loadBranches();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function removeDepartment(department) {
+    if (!window.confirm(`Delete "${department.name}"?`)) return;
+    try {
+      await api(`/settings/departments/${department._id}`, { method: 'DELETE' });
+      await loadDepartments();
     } catch (err) {
       setError(err.message);
     }
@@ -313,6 +387,65 @@ export default function AdminSettings() {
           ))}
         </div>
       </section>
+
+      <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 font-semibold text-slate-900">
+              <Users size={17} className="text-teal-700" /> Departments
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">Departments used in the employee directory and report filters.</p>
+          </div>
+          <button type="button" className={btnPrimary} onClick={() => setDeptModal({ ...EMPTY_DEPARTMENT })}>
+            <Plus size={16} /> Add department
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-3">
+          {departments === null && <Spinner />}
+          {departments?.length === 0 && <p className="text-sm text-slate-400">No departments yet.</p>}
+          {departments?.map((department) => (
+            <div key={department._id} className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+              <div className="min-w-0">
+                <p className="font-semibold text-slate-900">
+                  {department.name}
+                  {department.code && <span className="ml-2 text-xs font-medium text-slate-400">{department.code}</span>}
+                </p>
+                {department.description && <p className="mt-0.5 text-sm text-slate-600">{department.description}</p>}
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <button type="button" className={btnGhost} onClick={() => setDeptModal(department)}>
+                  <Pencil size={14} /> Edit
+                </button>
+                <button type="button" className={btnDanger} onClick={() => removeDepartment(department)}>
+                  <Trash2 size={14} /> Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 className="flex items-center gap-2 font-semibold text-slate-900">
+          <KeyRound size={17} className="text-teal-700" /> Security
+        </h2>
+        <p className="mt-1 text-xs text-slate-500">Change the password for your admin account.</p>
+        <div className="mt-4 max-w-md">
+          <PasswordForm />
+        </div>
+      </section>
+
+      {deptModal && (
+        <DepartmentModal
+          department={deptModal._id ? deptModal : null}
+          onClose={() => setDeptModal(null)}
+          onSaved={async () => {
+            setDeptModal(null);
+            await loadDepartments();
+          }}
+        />
+      )}
 
       {branchModal && (
         <BranchModal

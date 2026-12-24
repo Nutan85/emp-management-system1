@@ -630,7 +630,7 @@ async function seedAttendance() {
     docs.push({
       employeeId: employee._id,
       managerId: employee.managerId || null,
-      date: dayOffset(0),
+      date: dayOffset(-7),
       punchInTime: row.in,
       punchOutTime: row.out,
       totalHours: row.total,

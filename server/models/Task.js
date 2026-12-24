@@ -18,4 +18,7 @@ const taskSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+taskSchema.index({ employeeId: 1, status: 1 });
+taskSchema.index({ status: 1, dueDate: 1 });
+
 export default mongoose.model('Task', taskSchema);
