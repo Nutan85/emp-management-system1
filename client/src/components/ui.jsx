@@ -67,12 +67,12 @@ export function PageHeader({ eyebrow, title, subtitle, actions }) {
   );
 }
 
-export function Modal({ title, onClose, children, wide }) {
+export function Modal({ title, onClose, children, wide, xl }) {
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center p-3 sm:items-center" onMouseDown={onClose}>
       <div className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
       <div
-        className={`relative max-h-[92vh] w-full overflow-y-auto rounded-2xl bg-white shadow-2xl ${wide ? 'max-w-3xl' : 'max-w-lg'}`}
+        className={`relative max-h-[92vh] w-full overflow-y-auto rounded-2xl bg-white shadow-2xl ${xl ? 'max-w-[min(1320px,96vw)]' : wide ? 'max-w-3xl' : 'max-w-lg'}`}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">

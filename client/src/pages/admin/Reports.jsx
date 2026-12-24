@@ -182,7 +182,7 @@ export default function AdminReports() {
       )}
 
       {report && previewOpen && (
-        <Modal title="Report preview" onClose={() => setPreviewOpen(false)} wide>
+        <Modal title="Report preview" onClose={() => setPreviewOpen(false)} xl>
           <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
             <div className="relative">
               <button type="button" className={btnGhost} onClick={() => setDownloadOpen((open) => !open)}>
@@ -279,15 +279,15 @@ function ReportContent({ report }) {
 
           <div className="report-kpi-grid mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
             {kpis.map(([label, value]) => (
-              <div key={label} className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+              <div key={label} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
-                <p className="mt-1 truncate text-lg font-bold text-slate-900">{value}</p>
+                <p className="mt-1 whitespace-nowrap text-base font-bold text-slate-900 sm:text-lg">{value}</p>
               </div>
             ))}
           </div>
 
           <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <table className="min-w-full text-left text-sm">
+            <table className="w-full min-w-[1100px] text-left text-sm">
               <colgroup>
                 <col style={{ width: '8%' }} />
                 <col style={{ width: '15%' }} />
@@ -312,7 +312,7 @@ function ReportContent({ report }) {
                 {(report.rows || []).map((row, index) => (
                   <tr key={index} className="border-t border-slate-100">
                     {MONTHLY_COLUMNS.map(([key]) => (
-                      <td key={key} className="whitespace-nowrap px-4 py-3">
+                      <td key={key} className="px-4 py-3">
                         {['monthlySalary', 'actualSalary', 'overtimePay'].includes(key)
                           ? inr(row[key])
                           : key === 'overtimeHours'

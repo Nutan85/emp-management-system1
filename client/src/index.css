@@ -59,6 +59,7 @@ button, input, select, textarea {
   #report-print-root table {
     table-layout: fixed;
     width: 100%;
+    min-width: 0 !important;
     font-size: 8.5px;
     border-collapse: collapse;
   }
