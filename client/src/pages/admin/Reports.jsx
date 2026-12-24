@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, Eye, Printer } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import { api } from '../../api';
 import { Badge, Modal, PageHeader, Spinner, btnGhost, btnPrimary, inputClass, labelClass } from '../../components/ui';
 import { inr, prettyDate } from '../../lib/format';
@@ -160,12 +160,35 @@ export default function AdminReports() {
             {loading ? 'Generating…' : 'Generate report'}
           </button>
           {report && (
+            <p className="text-xs text-slate-400">Click any column, row or KPI in the report below to open the preview.</p>
+          )}
+        </div>
+      </form>
+
+      {!report ? (
+        error ? null : <Spinner />
+      ) : (
+        <div
+          role="button"
+          tabIndex={0}
+          title="Click to open report preview"
+          onClick={() => setPreviewOpen(true)}
+          onKeyDown={(event) => { if (event.key === 'Enter') setPreviewOpen(true); }}
+          className={`${previewOpen ? 'mt-4' : 'print-area mt-4'} cursor-pointer rounded-2xl transition hover:ring-2 hover:ring-teal-500/30 focus:outline-none focus:ring-2 focus:ring-teal-500/40`}
+        >
+          <ReportContent report={report} />
+        </div>
+      )}
+
+      {report && previewOpen && (
+        <Modal title="Report preview" onClose={() => setPreviewOpen(false)} wide>
+          <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
             <div className="relative">
               <button type="button" className={btnGhost} onClick={() => setDownloadOpen((open) => !open)}>
                 <Download size={15} /> Download
               </button>
               {downloadOpen && (
-                <div className="absolute left-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
+                <div className="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
                   {isMonthly && (
                     <button type="button" onClick={downloadCsv} className="flex w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50">
                       Excel / CSV (.csv)
@@ -177,31 +200,13 @@ export default function AdminReports() {
                 </div>
               )}
             </div>
-          )}
-          {report && (
-            <button type="button" className={btnGhost} onClick={() => setPreviewOpen(true)}>
-              <Eye size={15} /> Preview
-            </button>
-          )}
-          {report && (
             <button type="button" className={btnGhost} onClick={() => window.print()}>
               <Printer size={15} /> Print
             </button>
-          )}
-        </div>
-      </form>
-
-      {!report ? (
-        error ? null : <Spinner />
-      ) : (
-        <div className="print-area mt-4">
-          <ReportContent report={report} />
-        </div>
-      )}
-
-      {report && previewOpen && (
-        <Modal title="Report preview" onClose={() => setPreviewOpen(false)} wide>
-          <ReportContent report={report} />
+          </div>
+          <div className="print-area">
+            <ReportContent report={report} />
+          </div>
         </Modal>
       )}
     </div>
