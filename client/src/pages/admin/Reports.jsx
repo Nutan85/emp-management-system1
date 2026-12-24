@@ -40,7 +40,6 @@ export default function AdminReports() {
     managerId: '',
     branch: '',
     department: '',
-    salaryTemplate: '',
   });
   const [report, setReport] = useState(null);
   const [error, setError] = useState('');
@@ -84,7 +83,7 @@ export default function AdminReports() {
     const esc = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
     const lines = [
       `KP Industries - Monthly Employee Report`,
-      `Month: ${report.monthLabel}`,
+      `Period: ${report.monthLabel}`,
       '',
       header.join(','),
       ...(report.rows || []).map((row) =>
@@ -105,7 +104,7 @@ export default function AdminReports() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `kp-monthly-report-${report.month}.csv`;
+    link.download = `KP_Industries_Monthly_Report_${String(report.monthLabel || report.month || '').replace(/\s+/g, '_')}.csv`;
     link.click();
     URL.revokeObjectURL(url);
     setDownloadOpen(false);
@@ -167,7 +166,6 @@ export default function AdminReports() {
         )}
         <Select label="Select Branch" value={query.branch} onChange={(value) => setQuery({ ...query, branch: value })} options={options(filters?.branches)} />
         <Select label="Select Department" value={query.department} onChange={(value) => setQuery({ ...query, department: value })} options={options(filters?.departments)} />
-        <Select label="Select Salary Template" value={query.salaryTemplate} onChange={(value) => setQuery({ ...query, salaryTemplate: value })} options={options(filters?.templates)} />
         <div className="md:col-span-3 flex flex-wrap items-center gap-3">
           <button className={btnPrimary} type="submit" disabled={loading}>
             {loading ? 'Generating…' : 'Generate report'}
@@ -206,9 +204,11 @@ export default function AdminReports() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-end justify-between gap-2">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-teal-700">KP Industries</p>
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-teal-700">KP Industries · KP Technologies</p>
                 <h2 className="text-lg font-bold text-slate-900">Monthly Employee Attendance &amp; Salary Report</h2>
-                <p className="text-xs text-slate-500">{report.monthLabel} · KP Technologies</p>
+                <p className="mt-1 inline-block rounded-lg bg-teal-50 px-3 py-1 text-sm font-bold text-teal-800 ring-1 ring-inset ring-teal-600/20">
+                  Period: {report.monthLabel}
+                </p>
               </div>
               <p className="text-xs text-slate-400">Generated {new Date().toLocaleString('en-IN')}</p>
             </div>
