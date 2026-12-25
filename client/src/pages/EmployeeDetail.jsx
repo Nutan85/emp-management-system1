@@ -15,6 +15,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { api } from '../api';
+import { DESIGNATIONS } from '../lib/designations';
 import SalarySlipModal from '../components/SalarySlipModal';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -723,7 +724,17 @@ export default function EmployeeDetail() {
               <Field label="Name"><input className={inputClass} required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
               <Field label="Employee code"><input className={inputClass} required value={form.employeeCode} onChange={(event) => setForm({ ...form, employeeCode: event.target.value })} /></Field>
               <Field label="Email"><input className={inputClass} type="email" required value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></Field>
-              <Field label="Designation"><input className={inputClass} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })} /></Field>
+              <Field label="Designation">
+                <select className={inputClass} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })}>
+                  <option value="">Select…</option>
+                  {[
+                    ...DESIGNATIONS,
+                    ...(form.designation && !DESIGNATIONS.includes(form.designation) ? [form.designation] : []),
+                  ].map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+              </Field>
               <Field label="Department"><input className={inputClass} value={form.department} onChange={(event) => setForm({ ...form, department: event.target.value })} /></Field>
               <Field label="Branch"><input className={inputClass} value={form.branch} onChange={(event) => setForm({ ...form, branch: event.target.value })} /></Field>
               <Field label="Salary template"><input className={inputClass} value={form.salaryTemplate} onChange={(event) => setForm({ ...form, salaryTemplate: event.target.value })} /></Field>

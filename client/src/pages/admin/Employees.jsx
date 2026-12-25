@@ -4,6 +4,7 @@ import { LayoutGrid, List, Plus } from 'lucide-react';
 import { api } from '../../api';
 import { Alert, Avatar, Badge, Field, Modal, PageHeader, Spinner, btnDanger, btnGhost, btnPrimary, inputClass } from '../../components/ui';
 import { inr } from '../../lib/format';
+import { DESIGNATIONS } from '../../lib/designations';
 
 const EMPTY = {
   name: '',
@@ -38,16 +39,6 @@ const EMPTY = {
   ctc: '',
   status: 'Active',
 };
-
-const DESIGNATIONS = [
-  'Manager',
-  'Service Manager',
-  'Store Assistant',
-  'Helper',
-  'Laser Operator',
-  'Workshop Incharge',
-  'Welder',
-];
 
 const FIELD_WORKER = /helper|welder/i;
 const SHEET_FIELDS = [
