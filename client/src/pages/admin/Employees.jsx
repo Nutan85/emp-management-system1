@@ -23,8 +23,38 @@ const EMPTY = {
   department: '',
   salaryTemplate: '',
   biometricDevice: '',
+  age: '',
+  dateOfBirth: '',
+  aadharNumber: '',
+  wifeName: '',
+  wifeDateOfBirth: '',
+  month: '',
+  year: '',
+  totalDaysInMonth: '',
+  allowedLeave: '',
+  leaveTaken: '',
+  workedDays: '',
+  perDayRate: '',
+  ctc: '',
   status: 'Active',
 };
+
+const FIELD_WORKER = /helper|welder/i;
+const SHEET_FIELDS = [
+  ['age', 'Age'],
+  ['dateOfBirth', 'Date of birth'],
+  ['aadharNumber', 'Aadhar number'],
+  ['wifeName', "Wife's name"],
+  ['wifeDateOfBirth', "Wife's date of birth"],
+  ['month', 'Month'],
+  ['year', 'Year'],
+  ['totalDaysInMonth', 'Total days in month'],
+  ['allowedLeave', 'Allowed leave'],
+  ['leaveTaken', 'Leave taken'],
+  ['workedDays', 'Worked days'],
+  ['perDayRate', 'Per day rate'],
+  ['ctc', 'CTC'],
+];
 
 export default function AdminEmployees() {
   const navigate = useNavigate();
@@ -94,15 +124,28 @@ export default function AdminEmployees() {
     return managers.find((manager) => manager._id === String(id))?.name || '—';
   }
 
+  function isFieldWorker() {
+    return ['helper', 'welder'].includes(String(form.role || '').toLowerCase()) || FIELD_WORKER.test(form.designation || '');
+  }
+
   async function save(event) {
     event.preventDefault();
     setError('');
-    setErrors({});
+    const fieldErrors = {};
+    if (!String(form.phone || '').trim()) fieldErrors.phone = 'Phone number is required';
+    if (isFieldWorker() && !String(form.name || '').trim()) fieldErrors.name = 'Name is required';
+    setErrors(fieldErrors);
+    if (Object.keys(fieldErrors).length) return;
+    const payload = { ...form };
+    if (['helper', 'welder'].includes(String(payload.role || '').toLowerCase())) {
+      if (!payload.designation) payload.designation = payload.role === 'helper' ? 'Helper' : 'Welder';
+      payload.role = 'employee';
+    }
     try {
       if (form._id) {
-        await api(`/employees/${form._id}`, { method: 'PUT', body: form });
+        await api(`/employees/${form._id}`, { method: 'PUT', body: payload });
       } else {
-        await api('/employees', { method: 'POST', body: form });
+        await api('/employees', { method: 'POST', body: payload });
       }
       setForm(null);
       setErrors({});
@@ -338,13 +381,15 @@ export default function AdminEmployees() {
               <input className={inputClass} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })} list="designations" />
               <ErrorText message={errors.designation} />
               <datalist id="designations">
-                {['SERVICE ENGINEER', 'DESIGN ENGINEER', 'HR EXECUTIVE', 'ACCOUNTS EXECUTIVE'].map((item) => <option key={item} value={item} />)}
+                {['SERVICE ENGINEER', 'DESIGN ENGINEER', 'HR EXECUTIVE', 'ACCOUNTS EXECUTIVE', 'Helper', 'Welder'].map((item) => <option key={item} value={item} />)}
               </datalist>
             </Field>
             <Field label="Role">
               <select className={inputClass} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
                 <option value="">Select…</option>
                 <option value="employee">Employee</option>
+                <option value="helper">Helper</option>
+                <option value="welder">Welder</option>
                 <option value="manager">Manager</option>
                 <option value="admin">Admin</option>
               </select>
@@ -426,6 +471,12 @@ export default function AdminEmployees() {
             <Field label="Old balance"><input className={inputClass} type="number" value={form.oldBalance} onChange={(event) => setForm({ ...form, oldBalance: event.target.value })} /><ErrorText message={errors.oldBalance} /></Field>
             <Field label="Loan"><input className={inputClass} type="number" min="0" value={form.loan} onChange={(event) => setForm({ ...form, loan: event.target.value })} /><ErrorText message={errors.loan} /></Field>
             <Field label="Deduction"><input className={inputClass} type="number" min="0" value={form.deduction} onChange={(event) => setForm({ ...form, deduction: event.target.value })} /><ErrorText message={errors.deduction} /></Field>
+            <p className="sm:col-span-2 -mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">Staff sheet fields (optional)</p>
+            {SHEET_FIELDS.map(([key, label]) => (
+              <Field key={key} label={label}>
+                <input className={inputClass} value={form[key] || ''} onChange={(event) => setForm({ ...form, [key]: event.target.value })} />
+              </Field>
+            ))}
             <div className="sm:col-span-2 flex justify-end gap-2">
               <button type="button" className={btnGhost} onClick={() => setForm(null)}>Cancel</button>
               <button className={btnPrimary} type="submit">Save employee</button>

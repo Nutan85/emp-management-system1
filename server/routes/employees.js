@@ -35,6 +35,25 @@ async function removeUploadedPhoto(url) {
 }
 
 const STAFF_ROLES = ['employee', 'manager', 'admin'];
+// Helper/Welder are stored as employees with a matching designation so they
+// use the employee portal, permissions and self-service flows unchanged.
+const FIELD_WORKER_DESIGNATION = /helper|welder/i;
+const SHEET_FIELDS = [
+  'age',
+  'dateOfBirth',
+  'aadharNumber',
+  'wifeName',
+  'wifeDateOfBirth',
+  'month',
+  'year',
+  'totalDaysInMonth',
+  'allowedLeave',
+  'leaveTaken',
+  'workedDays',
+  'perDayRate',
+  'ctc',
+];
+const digitsOnly = (value) => String(value || '').replace(/\D/g, '');
 const EMPLOYEE_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{1,39}$/;
 
 // Fields an employee (or manager) may maintain on their own profile.
@@ -195,12 +214,20 @@ router.get('/', requireManagerOrAdmin, requireModule('employees'), async (req, r
 
 router.post('/', requireAdmin, async (req, res, next) => {
   try {
-    // Directory-only onboarding: every field is optional. Employee code is
-    // auto-generated when blank; email/password are stored only when given.
+    // Directory onboarding: phone is the only universally required field.
+    // Helper/Welder quick-add needs just name + phone; sheet fields optional.
     const name = String(req.body.name || '').trim();
     const email = String(req.body.email || '').toLowerCase().trim();
     const password = String(req.body.password || '');
+    const pseudoRole = ['helper', 'welder'].includes(String(req.body.role || '').toLowerCase());
+    const designation =
+      String(req.body.designation || '').trim() ||
+      (pseudoRole ? (String(req.body.role).toLowerCase() === 'helper' ? 'Helper' : 'Welder') : '');
+    const fieldWorker = pseudoRole || FIELD_WORKER_DESIGNATION.test(designation);
     const role = STAFF_ROLES.includes(req.body.role) ? req.body.role : 'employee';
+    const phone = digitsOnly(req.body.phone);
+    if (!phone) return res.status(400).json({ message: 'Phone number is required' });
+    if (fieldWorker && !name) return res.status(400).json({ message: 'Name is required' });
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ message: 'Enter a valid email address' });
     }
@@ -217,9 +244,9 @@ router.post('/', requireAdmin, async (req, res, next) => {
       mustChangePassword: Boolean(password),
       role,
       managerId: role === 'employee' ? await resolveManagerId(req.body.managerId) : null,
-      designation: String(req.body.designation || 'SERVICE ENGINEER').trim(),
-      phone: String(req.body.phone || '').trim(),
-      altPhone: String(req.body.altPhone || '').trim(),
+      designation: designation || 'SERVICE ENGINEER',
+      phone,
+      altPhone: digitsOnly(req.body.altPhone),
       address: String(req.body.address || '').trim(),
       emergencyContactName: String(req.body.emergencyContactName || '').trim(),
       emergencyContactPhone: String(req.body.emergencyContactPhone || '').trim(),
@@ -237,6 +264,7 @@ router.post('/', requireAdmin, async (req, res, next) => {
       salaryTemplate: String(req.body.salaryTemplate || 'Standard Monthly').trim(),
       biometricDevice: String(req.body.biometricDevice || 'BIO-MUM-01').trim(),
       status: ['Active', 'Pending', 'Inactive'].includes(req.body.status) ? req.body.status : 'Active',
+      ...Object.fromEntries(SHEET_FIELDS.map((field) => [field, String(req.body[field] ?? '').trim()])),
       ...money(req.body),
     });
     res.status(201).json({ employee });
@@ -271,6 +299,7 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
       'department',
       'salaryTemplate',
       'biometricDevice',
+      ...SHEET_FIELDS,
     ];
     if (req.body.department !== undefined) {
       const department = String(req.body.department || '').trim();
@@ -279,6 +308,8 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
     for (const field of editable) {
       if (req.body[field] !== undefined) employee[field] = String(req.body[field]).trim();
     }
+    if (req.body.phone !== undefined) employee.phone = digitsOnly(req.body.phone);
+    if (req.body.altPhone !== undefined) employee.altPhone = digitsOnly(req.body.altPhone);
     const joiningDate = parseJoiningDate(req.body.joiningDate);
     if (joiningDate !== undefined) employee.joiningDate = joiningDate;
     const requestedCode = String(req.body.employeeCode ?? req.body.employeeId ?? '').trim();

@@ -14,6 +14,21 @@ const EMAIL_ALIASES = {
   "rohan.mehta@kpindustries.com": "employee@kpindustries.com",
 };
 
+// Helpers and welders onboarded with only name + phone may sign in with
+// their phone number alone (no password set during quick onboarding).
+const FIELD_WORKER = /helper|welder/i;
+
+function phoneCandidates(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return [];
+  const set = new Set([digits, String(raw).trim()]);
+  const national = digits.replace(/^91(?=\d{10}$)/, "").replace(/^0(?=\d{10}$)/, "");
+  if (national !== digits) set.add(national);
+  if (digits.length === 10) set.add(`91${digits}`);
+  if (national.length === 10) set.add(`91${national}`);
+  return [...set].filter(Boolean);
+}
+
 // Public self-registration is intentionally disabled. Admins create all accounts.
 router.post("/signup", (_req, res) => {
   res.status(403).json({
@@ -54,38 +69,54 @@ router.patch("/change-password", requireAuth, changePassword);
 
 router.post("/login", async (req, res, next) => {
   try {
-    const emailRaw = String(req.body.email || "")
+    const identifier = String(req.body.email || "")
       .toLowerCase()
       .trim();
     const password = String(req.body.password || "");
     const requestedPortal = PORTALS.includes(req.body.portal) ? req.body.portal : null;
-    const email = EMAIL_ALIASES[emailRaw] || emailRaw;
+    const isPhone = !identifier.includes("@");
+    const email = isPhone ? identifier : EMAIL_ALIASES[identifier] || identifier;
 
-    if (!email || !password) {
+    if (!identifier) {
       return res
         .status(400)
-        .json({ message: "Email and password are required" });
+        .json({ message: "Email or phone number is required" });
     }
 
-    let user = await User.findOne({ email });
-    if (
-      !user &&
-      DEFAULT_ACCOUNTS.some((account) => account.email === email)
-    ) {
-      // Demo portals are only resurrected when demo seeding is enabled;
-      // otherwise only the admin account is guaranteed to exist.
-      if (isDemoSeedEnabled()) await ensureDefaultAccounts();
-      else await ensureAdminAccounts();
+    let user = null;
+    if (isPhone) {
+      const candidates = phoneCandidates(identifier);
+      user = await User.findOne({
+        $or: [
+          { phone: { $in: candidates } },
+          { altPhone: { $in: candidates } },
+        ],
+      });
+    } else {
       user = await User.findOne({ email });
+      if (
+        !user &&
+        DEFAULT_ACCOUNTS.some((account) => account.email === email)
+      ) {
+        // Demo portals are only resurrected when demo seeding is enabled;
+        // otherwise only the admin account is guaranteed to exist.
+        if (isDemoSeedEnabled()) await ensureDefaultAccounts();
+        else await ensureAdminAccounts();
+        user = await User.findOne({ email });
+      }
     }
     if (!user)
-      return res.status(401).json({ message: "Invalid email or password" });
+      return res.status(401).json({ message: "Invalid email, phone number or password" });
 
+    // Passwordless sign-in is allowed only for Helper/Welder accounts that
+    // were quick-onboarded with a phone number and no password.
+    const passwordless =
+      !user.password && isPhone && FIELD_WORKER.test(String(user.designation || ""));
     const matches = user.password
       ? await bcrypt.compare(password, user.password)
-      : false;
+      : passwordless;
     if (!matches)
-      return res.status(401).json({ message: "Invalid email or password" });
+      return res.status(401).json({ message: "Invalid email, phone number or password" });
     if (requestedPortal && user.role !== requestedPortal) {
       const label = PORTAL_LABEL[user.role] || "Employee";
       return res.status(403).json({

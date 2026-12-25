@@ -62,20 +62,20 @@ export default function Login() {
             Sign in
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Enter the company email and password provided by your administrator.
+            Sign in with your company email or phone number.
           </p>
           <div className="mt-6 space-y-4">
             <Alert>{error}</Alert>
             <label className="block">
-              <span className={labelClass}>Email</span>
+              <span className={labelClass}>Email or Phone Number</span>
               <input
                 className={inputClass}
-                type="email"
+                type="text"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 required
-                autoComplete="email"
-                placeholder="you@kpindustries.com"
+                autoComplete="username"
+                placeholder="you@kpindustries.com or 98765 01002"
               />
             </label>
             <label className="block">
@@ -85,9 +85,8 @@ export default function Login() {
                 type="password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                required
                 autoComplete="current-password"
-                placeholder="Password"
+                placeholder="Password (optional for Helpers/Welders)"
               />
             </label>
             <button
