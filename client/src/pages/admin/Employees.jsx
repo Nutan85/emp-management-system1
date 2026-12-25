@@ -39,6 +39,16 @@ const EMPTY = {
   status: 'Active',
 };
 
+const DESIGNATIONS = [
+  'Manager',
+  'Service Manager',
+  'Store Assistant',
+  'Helper',
+  'Laser Operator',
+  'Workshop Incharge',
+  'Welder',
+];
+
 const FIELD_WORKER = /helper|welder/i;
 const SHEET_FIELDS = [
   ['age', 'Age'],
@@ -378,11 +388,16 @@ export default function AdminEmployees() {
             </Field>
             <Field label="Phone"><input className={inputClass} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /><ErrorText message={errors.phone} /></Field>
             <Field label="Designation">
-              <input className={inputClass} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })} list="designations" />
+              <select className={inputClass} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })}>
+                <option value="">Select…</option>
+                {[
+                  ...DESIGNATIONS,
+                  ...(form.designation && !DESIGNATIONS.includes(form.designation) ? [form.designation] : []),
+                ].map((item) => (
+                  <option key={item} value={item}>{item}</option>
+                ))}
+              </select>
               <ErrorText message={errors.designation} />
-              <datalist id="designations">
-                {['SERVICE ENGINEER', 'DESIGN ENGINEER', 'HR EXECUTIVE', 'ACCOUNTS EXECUTIVE', 'Helper', 'Welder'].map((item) => <option key={item} value={item} />)}
-              </datalist>
             </Field>
             <Field label="Role">
               <select className={inputClass} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
