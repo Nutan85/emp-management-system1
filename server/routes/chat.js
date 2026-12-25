@@ -19,6 +19,9 @@ router.use(requireModule('chat'));
 
 const SENDER_FIELDS = 'name role designation profilePhoto employeeId employeeCode';
 const STAFF_ROLES = ['employee', 'manager', 'admin'];
+// Only real, active, non-archived accounts may appear in chat pickers,
+// direct chats, groups, forwards and shared contacts.
+const ACTIVE_STAFF_FILTER = { role: { $in: STAFF_ROLES }, status: 'Active', isExEmployee: { $ne: true } };
 const ROOM_POPULATE = [
   { path: 'members', select: SENDER_FIELDS },
   { path: 'createdBy', select: SENDER_FIELDS },
@@ -142,7 +145,7 @@ function parseMemberIds(value) {
 
 async function assertStaffUsers(ids) {
   if (!ids.length) return;
-  const count = await User.countDocuments({ _id: { $in: ids }, role: { $in: STAFF_ROLES } });
+  const count = await User.countDocuments({ _id: { $in: ids }, ...ACTIVE_STAFF_FILTER });
   if (count !== ids.length) throw httpError(400, 'One or more selected members do not exist');
 }
 
@@ -302,7 +305,7 @@ async function buildMessage(req, roomId) {
   } else if (requestedType === 'contact') {
     const targetId = String(req.body.userId || '').trim();
     if (!mongoose.isValidObjectId(targetId)) throw httpError(400, 'Select a colleague to share');
-    const contactUser = await User.findOne({ _id: targetId, role: { $in: STAFF_ROLES } });
+    const contactUser = await User.findOne({ _id: targetId, ...ACTIVE_STAFF_FILTER });
     if (!contactUser) throw httpError(404, 'Colleague not found');
     payload.type = 'contact';
     payload.contact = {
@@ -334,7 +337,7 @@ async function buildMessage(req, roomId) {
 router.get('/users', async (req, res, next) => {
   try {
     const search = cleanText(req.query.search, 80);
-    const filter = { role: { $in: STAFF_ROLES }, isExEmployee: { $ne: true } };
+    const filter = { ...ACTIVE_STAFF_FILTER };
     if (search) {
       const rx = new RegExp(escapeRegex(search), 'i');
       filter.$or = [
@@ -382,7 +385,7 @@ router.post('/direct', async (req, res, next) => {
     const targetId = String(req.body.userId || '').trim();
     if (!mongoose.isValidObjectId(targetId)) throw httpError(400, 'Choose a colleague to chat with');
     if (targetId === String(req.user.id)) throw httpError(400, 'You cannot start a direct chat with yourself');
-    const target = await User.findOne({ _id: targetId, role: { $in: STAFF_ROLES } }).select('_id');
+    const target = await User.findOne({ _id: targetId, ...ACTIVE_STAFF_FILTER }).select('_id');
     if (!target) throw httpError(404, 'Colleague not found');
     const room = await ensureDirectRoom(req.user.id, targetId);
     const populated = await fetchPopulatedRoom(room._id);
@@ -845,7 +848,7 @@ router.post('/messages/forward', async (req, res, next) => {
       targetRooms.push(await findAccessibleRoom(id, req.user.id));
     }
     for (const id of people) {
-      const target = await User.findOne({ _id: id, role: { $in: STAFF_ROLES } }).select('_id');
+      const target = await User.findOne({ _id: id, ...ACTIVE_STAFF_FILTER }).select('_id');
       if (!target) continue;
       const room = await ensureDirectRoom(req.user.id, id);
       targetRooms.push(await fetchPopulatedRoom(room._id));
