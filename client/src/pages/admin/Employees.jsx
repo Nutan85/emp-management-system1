@@ -20,7 +20,7 @@ const EMPTY = {
   deduction: '',
   branch: '',
   location: '',
-  department: 'Engineering',
+  department: '',
   salaryTemplate: 'Standard Monthly',
   biometricDevice: 'BIO-MUM-01',
   status: 'Active',
@@ -36,6 +36,7 @@ export default function AdminEmployees() {
   const [managers, setManagers] = useState([]);
   const [filters, setFilters] = useState(null);
   const [branches, setBranches] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [error, setError] = useState('');
   const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
@@ -58,6 +59,9 @@ export default function AdminEmployees() {
     api('/employees?role=manager').then((data) => setManagers(data.employees)).catch(() => {});
     api('/settings/branches')
       .then((data) => setBranches((data.branches || []).filter((branch) => branch.isActive !== false)))
+      .catch(() => {});
+    api('/settings/departments')
+      .then((data) => setDepartments((data.departments || []).filter((department) => department.isActive !== false).map((department) => department.name)))
       .catch(() => {});
   }, [params]);
 
@@ -109,6 +113,9 @@ export default function AdminEmployees() {
     required('branch', 'Branch', form.branch);
     required('location', 'Work location', form.location);
     required('department', 'Department', form.department);
+    if (form.department && departments.length && !departments.includes(form.department)) {
+      next.department = 'Select a department from Settings';
+    }
     required('salaryTemplate', 'Salary template', form.salaryTemplate);
     const numeric = (key, label, value, { min = 0 } = {}) => {
       if (value === '' || value === null || value === undefined) {
@@ -436,8 +443,21 @@ export default function AdminEmployees() {
               <ErrorText message={errors.location} />
             </Field>
             <Field label="Department">
-              <input className={inputClass} required value={form.department} list="departments" onChange={(event) => setForm({ ...form, department: event.target.value })} />
-              <datalist id="departments">{filters?.departments?.map((item) => <option key={item} value={item} />)}</datalist>
+              <select
+                className={inputClass}
+                required
+                value={form.department}
+                onChange={(event) => setForm({ ...form, department: event.target.value })}
+              >
+                <option value="">Select department…</option>
+                {[
+                  ...departments,
+                  ...(form.department && !departments.includes(form.department) ? [form.department] : []),
+                ].map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-400">Manage departments in Settings.</p>
               <ErrorText message={errors.department} />
             </Field>
             <Field label="Salary template">

@@ -11,6 +11,7 @@ import AdvancePayment from '../models/AdvancePayment.js';
 import Expense from '../models/Expense.js';
 import Attendance from '../models/Attendance.js';
 import Payroll from '../models/Payroll.js';
+import Master from '../models/Master.js';
 import { requireAuth, requireAdmin, requireManagerOrAdmin } from '../middleware/auth.js';
 import { upload } from '../middleware/upload.js';
 import { managesEmployee } from '../utils/team.js';
@@ -86,6 +87,22 @@ function duplicateUserMessage(error) {
   }
   if (field === 'email') return 'This email is already linked to another account';
   return 'Email or employee code already exists';
+}
+
+// Departments are managed in Settings (Master type "department"); employee
+// records must reference an active department from that list.
+async function assertActiveDepartment(name) {
+  const department = await Master.findOne({
+    type: 'department',
+    name: String(name || '').trim(),
+    isActive: { $ne: false },
+  }).select('_id');
+  if (!department) {
+    throw Object.assign(
+      new Error('Select a valid department from Settings'),
+      { status: 400 },
+    );
+  }
 }
 
 async function resolveManagerId(value) {
@@ -213,6 +230,7 @@ router.post('/', requireAdmin, async (req, res, next) => {
     const requestedCode = String(req.body.employeeCode ?? req.body.employeeId ?? '').trim();
     const employeeCode = normalizeEmployeeCode(requestedCode || (await nextEmployeeId()));
     await assertEmployeeCodeAvailable(employeeCode);
+    await assertActiveDepartment(req.body.department);
     const employee = await User.create({
       employeeId: employeeCode,
       employeeCode,
@@ -297,6 +315,12 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
       'salaryTemplate',
       'biometricDevice',
     ];
+    if (req.body.department !== undefined) {
+      if (!String(req.body.department || '').trim()) {
+        return res.status(400).json({ message: 'Department cannot be empty' });
+      }
+      await assertActiveDepartment(req.body.department);
+    }
     for (const field of editable) {
       if (req.body[field] !== undefined) employee[field] = String(req.body[field]).trim();
     }
