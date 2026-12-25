@@ -195,49 +195,26 @@ router.get('/', requireManagerOrAdmin, requireModule('employees'), async (req, r
 
 router.post('/', requireAdmin, async (req, res, next) => {
   try {
+    // Directory-only onboarding: every field is optional. Employee code is
+    // auto-generated when blank; email/password are stored only when given.
     const name = String(req.body.name || '').trim();
     const email = String(req.body.email || '').toLowerCase().trim();
     const password = String(req.body.password || '');
-    const role = req.body.role;
-    if (!STAFF_ROLES.includes(role)) return res.status(400).json({ message: 'Role is required' });
-    if (!name || !email) return res.status(400).json({ message: 'Name and email are required' });
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    const role = STAFF_ROLES.includes(req.body.role) ? req.body.role : 'employee';
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ message: 'Enter a valid email address' });
-    }
-    if (password.length < 6) {
-      return res.status(400).json({ message: 'Temporary password is required (at least 6 characters)' });
-    }
-    const requiredText = [
-      ['Phone', req.body.phone],
-      ['Designation', req.body.designation],
-      ['Branch', req.body.branch],
-      ['Work location', req.body.location],
-      ['Department', req.body.department],
-      ['Salary template', req.body.salaryTemplate],
-    ];
-    for (const [label, value] of requiredText) {
-      if (!String(value || '').trim()) return res.status(400).json({ message: `${label} is required` });
-    }
-    if (!['Active', 'Pending', 'Inactive'].includes(req.body.status)) {
-      return res.status(400).json({ message: 'Status is required' });
-    }
-    if (role === 'employee' && !String(req.body.managerId || '').trim()) {
-      return res.status(400).json({ message: 'Reporting manager is required for employees' });
-    }
-    if (req.body.salary === undefined || req.body.salary === '' || !Number.isFinite(Number(req.body.salary)) || Number(req.body.salary) < 0) {
-      return res.status(400).json({ message: 'Payable salary is required and must be 0 or more' });
     }
     const requestedCode = String(req.body.employeeCode ?? req.body.employeeId ?? '').trim();
     const employeeCode = normalizeEmployeeCode(requestedCode || (await nextEmployeeId()));
     await assertEmployeeCodeAvailable(employeeCode);
-    await assertActiveDepartment(req.body.department);
+    if (String(req.body.department || '').trim()) await assertActiveDepartment(req.body.department);
     const employee = await User.create({
       employeeId: employeeCode,
       employeeCode,
       name,
-      email,
-      password: await bcrypt.hash(password, 10),
-      mustChangePassword: true,
+      email: email || undefined,
+      password: password ? await bcrypt.hash(password, 10) : undefined,
+      mustChangePassword: Boolean(password),
       role,
       managerId: role === 'employee' ? await resolveManagerId(req.body.managerId) : null,
       designation: String(req.body.designation || 'SERVICE ENGINEER').trim(),
@@ -274,26 +251,6 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
     const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
     if (!employee) return res.status(404).json({ message: 'User not found' });
     const wasActiveAdmin = isActiveAdmin(employee);
-    const REQUIRED_LABELS = {
-      name: 'Name',
-      phone: 'Phone',
-      designation: 'Designation',
-      branch: 'Branch',
-      location: 'Work location',
-      department: 'Department',
-      salaryTemplate: 'Salary template',
-    };
-    for (const [field, label] of Object.entries(REQUIRED_LABELS)) {
-      if (req.body[field] !== undefined && !String(req.body[field] ?? '').trim()) {
-        return res.status(400).json({ message: `${label} cannot be empty` });
-      }
-    }
-    if (
-      req.body.salary !== undefined &&
-      (req.body.salary === '' || !Number.isFinite(Number(req.body.salary)) || Number(req.body.salary) < 0)
-    ) {
-      return res.status(400).json({ message: 'Payable salary must be a valid amount of 0 or more' });
-    }
     const editable = [
       'name',
       'designation',
@@ -316,10 +273,8 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
       'biometricDevice',
     ];
     if (req.body.department !== undefined) {
-      if (!String(req.body.department || '').trim()) {
-        return res.status(400).json({ message: 'Department cannot be empty' });
-      }
-      await assertActiveDepartment(req.body.department);
+      const department = String(req.body.department || '').trim();
+      if (department) await assertActiveDepartment(department);
     }
     for (const field of editable) {
       if (req.body[field] !== undefined) employee[field] = String(req.body[field]).trim();
@@ -337,15 +292,22 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
       employee.employeeId = employeeCode;
       employee.employeeCode = employeeCode;
     }
-    if (req.body.email) employee.email = String(req.body.email).toLowerCase().trim();
+    if (req.body.email !== undefined) {
+      const email = String(req.body.email).toLowerCase().trim();
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ message: 'Enter a valid email address' });
+      }
+      if (email) {
+        const clash = await User.findOne({ email, _id: { $ne: employee._id } }).select('_id');
+        if (clash) return res.status(409).json({ message: 'This email is already linked to another account' });
+      }
+      employee.email = email || undefined;
+    }
     if (['Active', 'Pending', 'Inactive'].includes(req.body.status)) employee.status = req.body.status;
     if (STAFF_ROLES.includes(req.body.role)) employee.role = req.body.role;
     if (req.body.managerId !== undefined || req.body.role !== undefined) {
       employee.managerId =
         employee.role === 'employee' ? await resolveManagerId(req.body.managerId) : null;
-      if (employee.role === 'employee' && !employee.managerId) {
-        return res.status(400).json({ message: 'Reporting manager is required for employees' });
-      }
     }
     if (wasActiveAdmin && !isActiveAdmin(employee)) {
       if ((await countOtherActiveAdmins(employee._id)) === 0) {
@@ -354,9 +316,6 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
     }
     Object.assign(employee, money(req.body, employee));
     if (req.body.password) {
-      if (String(req.body.password).length < 6) {
-        return res.status(400).json({ message: 'Password must be at least 6 characters' });
-      }
       employee.password = await bcrypt.hash(String(req.body.password), 10);
       employee.mustChangePassword = true;
     }

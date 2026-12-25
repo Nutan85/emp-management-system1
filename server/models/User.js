@@ -4,9 +4,9 @@ const userSchema = new mongoose.Schema(
   {
     employeeId: { type: String, required: true, unique: true, trim: true },
     employeeCode: { type: String, trim: true, default: undefined },
-    name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    password: { type: String, required: true },
+    name: { type: String, default: '', trim: true },
+    email: { type: String, lowercase: true, trim: true },
+    password: { type: String },
     mustChangePassword: { type: Boolean, default: false },
     role: { type: String, enum: ['employee', 'manager', 'admin'], default: 'employee' },
     managerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
@@ -51,6 +51,9 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ employeeCode: 1 }, { unique: true, sparse: true });
+// Email is optional for directory-only records; uniqueness applies only when
+// an email is actually stored (sparse index, blanks stored as undefined).
+userSchema.index({ email: 1 }, { unique: true, sparse: true });
 userSchema.index({ managerId: 1, status: 1 });
 userSchema.index({ role: 1, status: 1 });
 

@@ -81,7 +81,9 @@ router.post("/login", async (req, res, next) => {
     if (!user)
       return res.status(401).json({ message: "Invalid email or password" });
 
-    const matches = await bcrypt.compare(password, user.password);
+    const matches = user.password
+      ? await bcrypt.compare(password, user.password)
+      : false;
     if (!matches)
       return res.status(401).json({ message: "Invalid email or password" });
     if (requestedPortal && user.role !== requestedPortal) {

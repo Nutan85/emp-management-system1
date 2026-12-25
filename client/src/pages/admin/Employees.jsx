@@ -9,10 +9,10 @@ const EMPTY = {
   name: '',
   employeeCode: '',
   email: '',
-  password: 'Employee@123',
-  role: 'employee',
+  password: '',
+  role: '',
   managerId: '',
-  designation: 'SERVICE ENGINEER',
+  designation: '',
   phone: '',
   salary: '',
   oldBalance: '',
@@ -21,8 +21,8 @@ const EMPTY = {
   branch: '',
   location: '',
   department: '',
-  salaryTemplate: 'Standard Monthly',
-  biometricDevice: 'BIO-MUM-01',
+  salaryTemplate: '',
+  biometricDevice: '',
   status: 'Active',
 };
 
@@ -94,52 +94,10 @@ export default function AdminEmployees() {
     return managers.find((manager) => manager._id === String(id))?.name || '—';
   }
 
-  function validate() {
-    const next = {};
-    const required = (key, label, value) => {
-      if (!String(value ?? '').trim()) next[key] = `${label} is required`;
-    };
-    required('name', 'Name', form.name);
-    required('email', 'Email', form.email);
-    if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) next.email = 'Enter a valid email address';
-    if (!form._id && String(form.password || '').length < 6) {
-      next.password = 'Temporary password (min 6 characters) is required';
-    }
-    required('phone', 'Phone', form.phone);
-    required('designation', 'Designation', form.designation);
-    if (!['employee', 'manager', 'admin'].includes(form.role)) next.role = 'Role is required';
-    if (form.role === 'employee' && !form.managerId) next.managerId = 'Reporting manager is required';
-    if (!['Active', 'Pending', 'Inactive'].includes(form.status)) next.status = 'Status is required';
-    required('branch', 'Branch', form.branch);
-    required('location', 'Work location', form.location);
-    required('department', 'Department', form.department);
-    if (form.department && departments.length && !departments.includes(form.department)) {
-      next.department = 'Select a department from Settings';
-    }
-    required('salaryTemplate', 'Salary template', form.salaryTemplate);
-    const numeric = (key, label, value, { min = 0 } = {}) => {
-      if (value === '' || value === null || value === undefined) {
-        next[key] = `${label} is required`;
-        return;
-      }
-      const num = Number(value);
-      if (!Number.isFinite(num) || (min !== null && num < min)) {
-        next[key] = min === null ? `${label} must be a valid number` : `${label} must be a valid number (${min === 0 ? '0 or more' : `at least ${min}`})`;
-      }
-    };
-    numeric('salary', 'Payable salary', form.salary);
-    numeric('oldBalance', 'Old balance', form.oldBalance, { min: null });
-    numeric('loan', 'Loan', form.loan);
-    numeric('deduction', 'Deduction', form.deduction);
-    return next;
-  }
-
   async function save(event) {
     event.preventDefault();
     setError('');
-    const fieldErrors = validate();
-    setErrors(fieldErrors);
-    if (Object.keys(fieldErrors).length) return;
+    setErrors({});
     try {
       if (form._id) {
         await api(`/employees/${form._id}`, { method: 'PUT', body: form });
@@ -356,12 +314,11 @@ export default function AdminEmployees() {
       {form && (
         <Modal title={form._id ? 'Edit employee' : 'Add Employee'} onClose={() => setForm(null)} wide>
           <form onSubmit={save} className="grid gap-4 sm:grid-cols-2">
-            <Field label="Name"><input className={inputClass} required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /><ErrorText message={errors.name} /></Field>
-            <Field label="Email"><input className={inputClass} type="email" required value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /><ErrorText message={errors.email} /></Field>
+            <Field label="Name"><input className={inputClass} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /><ErrorText message={errors.name} /></Field>
+            <Field label="Email"><input className={inputClass} type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /><ErrorText message={errors.email} /></Field>
             <Field label="Employee code">
               <input
                 className={inputClass}
-                required={Boolean(form._id)}
                 value={form.employeeCode}
                 placeholder={form._id ? 'Employee code' : 'Leave blank to auto-generate'}
                 onChange={(event) => setForm({ ...form, employeeCode: event.target.value })}
@@ -370,16 +327,15 @@ export default function AdminEmployees() {
             <Field label="Temporary password">
               <input
                 className={inputClass}
-                required={!form._id}
                 value={form.password}
                 placeholder={form._id ? 'Leave blank to keep' : 'Employee@123'}
                 onChange={(event) => setForm({ ...form, password: event.target.value })}
               />
               <ErrorText message={errors.password} />
             </Field>
-            <Field label="Phone"><input className={inputClass} required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /><ErrorText message={errors.phone} /></Field>
+            <Field label="Phone"><input className={inputClass} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /><ErrorText message={errors.phone} /></Field>
             <Field label="Designation">
-              <input className={inputClass} required value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })} list="designations" />
+              <input className={inputClass} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })} list="designations" />
               <ErrorText message={errors.designation} />
               <datalist id="designations">
                 {['SERVICE ENGINEER', 'DESIGN ENGINEER', 'HR EXECUTIVE', 'ACCOUNTS EXECUTIVE'].map((item) => <option key={item} value={item} />)}
@@ -387,6 +343,7 @@ export default function AdminEmployees() {
             </Field>
             <Field label="Role">
               <select className={inputClass} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
+                <option value="">Select…</option>
                 <option value="employee">Employee</option>
                 <option value="manager">Manager</option>
                 <option value="admin">Admin</option>
@@ -395,7 +352,6 @@ export default function AdminEmployees() {
             <Field label="Reporting manager">
               <select
                 className={inputClass}
-                required={form.role === 'employee'}
                 value={form.managerId}
                 disabled={form.role !== 'employee'}
                 onChange={(event) => setForm({ ...form, managerId: event.target.value })}
@@ -417,7 +373,6 @@ export default function AdminEmployees() {
             <Field label="Branch">
               <select
                 className={inputClass}
-                required
                 value={form.branch}
                 onChange={(event) => onBranchChange(event.target.value)}
               >
@@ -435,7 +390,6 @@ export default function AdminEmployees() {
             <Field label="Work location">
               <input
                 className={inputClass}
-                required
                 placeholder="Auto-filled from branch address"
                 value={form.location || ''}
                 onChange={(event) => setForm({ ...form, location: event.target.value })}
@@ -445,7 +399,6 @@ export default function AdminEmployees() {
             <Field label="Department">
               <select
                 className={inputClass}
-                required
                 value={form.department}
                 onChange={(event) => setForm({ ...form, department: event.target.value })}
               >
@@ -461,7 +414,7 @@ export default function AdminEmployees() {
               <ErrorText message={errors.department} />
             </Field>
             <Field label="Salary template">
-              <input className={inputClass} required value={form.salaryTemplate} list="templates" onChange={(event) => setForm({ ...form, salaryTemplate: event.target.value })} />
+              <input className={inputClass} value={form.salaryTemplate} list="templates" onChange={(event) => setForm({ ...form, salaryTemplate: event.target.value })} />
               <datalist id="templates">{filters?.templates?.map((item) => <option key={item} value={item} />)}</datalist>
               <ErrorText message={errors.salaryTemplate} />
             </Field>
@@ -469,10 +422,10 @@ export default function AdminEmployees() {
               <input className={inputClass} value={form.biometricDevice} list="devices" onChange={(event) => setForm({ ...form, biometricDevice: event.target.value })} />
               <datalist id="devices">{filters?.devices?.map((item) => <option key={item} value={item} />)}</datalist>
             </Field>
-            <Field label="Payable salary"><input className={inputClass} type="number" min="0" required value={form.salary} onChange={(event) => setForm({ ...form, salary: event.target.value })} /><ErrorText message={errors.salary} /></Field>
-            <Field label="Old balance"><input className={inputClass} type="number" required value={form.oldBalance} onChange={(event) => setForm({ ...form, oldBalance: event.target.value })} /><ErrorText message={errors.oldBalance} /></Field>
-            <Field label="Loan"><input className={inputClass} type="number" min="0" required value={form.loan} onChange={(event) => setForm({ ...form, loan: event.target.value })} /><ErrorText message={errors.loan} /></Field>
-            <Field label="Deduction"><input className={inputClass} type="number" min="0" required value={form.deduction} onChange={(event) => setForm({ ...form, deduction: event.target.value })} /><ErrorText message={errors.deduction} /></Field>
+            <Field label="Payable salary"><input className={inputClass} type="number" min="0" value={form.salary} onChange={(event) => setForm({ ...form, salary: event.target.value })} /><ErrorText message={errors.salary} /></Field>
+            <Field label="Old balance"><input className={inputClass} type="number" value={form.oldBalance} onChange={(event) => setForm({ ...form, oldBalance: event.target.value })} /><ErrorText message={errors.oldBalance} /></Field>
+            <Field label="Loan"><input className={inputClass} type="number" min="0" value={form.loan} onChange={(event) => setForm({ ...form, loan: event.target.value })} /><ErrorText message={errors.loan} /></Field>
+            <Field label="Deduction"><input className={inputClass} type="number" min="0" value={form.deduction} onChange={(event) => setForm({ ...form, deduction: event.target.value })} /><ErrorText message={errors.deduction} /></Field>
             <div className="sm:col-span-2 flex justify-end gap-2">
               <button type="button" className={btnGhost} onClick={() => setForm(null)}>Cancel</button>
               <button className={btnPrimary} type="submit">Save employee</button>
