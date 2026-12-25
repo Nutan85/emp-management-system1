@@ -402,6 +402,47 @@ async function ensureEmployeeCodes() {
   }
 }
 
+// Demo staff, sample attendance/payroll/tasks are only created when
+// ALLOW_DEMO_SEED=true. Production go-live leaves this unset/false.
+export function isDemoSeedEnabled() {
+  return process.env.ALLOW_DEMO_SEED === "true";
+}
+
+// Production-safe account reconciliation: guarantees the admin portal login
+// exists without seeding demo employees. Never overwrites an existing admin
+// password — only creates the account (with a forced password change) when
+// it is genuinely missing.
+export async function ensureAdminAccounts() {
+  const admins = DEFAULT_ACCOUNTS.filter((account) => account.role === "admin");
+  await Promise.all(
+    admins.map(async (account) => {
+      const { password, ...rest } = account;
+      const existing = await User.findOne({
+        $or: [{ email: account.email }, { employeeId: account.employeeId }],
+      });
+      if (existing) {
+        existing.email = account.email;
+        existing.role = "admin";
+        existing.employeeId = account.employeeId;
+        existing.employeeCode = account.employeeId;
+        if (existing.status === "Inactive" || existing.isExEmployee) {
+          existing.status = "Active";
+          existing.isExEmployee = false;
+          existing.deactivatedAt = null;
+        }
+        if (!existing.name) existing.name = account.name;
+        await existing.save();
+        return;
+      }
+      await User.create({
+        ...rest,
+        password: await bcrypt.hash(password, 10),
+        mustChangePassword: true,
+      });
+    }),
+  );
+}
+
 export async function ensureDefaultAccounts() {
   await Promise.all(
     DEFAULT_ACCOUNTS.map(async (account) => {
@@ -1029,6 +1070,21 @@ async function normalizeLegacyBranches() {
 }
 
 export async function seed() {
+  if (!isDemoSeedEnabled()) {
+    // Go-live mode: guarantee the admin login plus configuration masters
+    // (departments, salary templates, rules) employees need at onboarding.
+    // No demo staff or sample transactions are created.
+    await ensureAdminAccounts();
+    await Promise.all([
+      ensureEmployeeCodes(),
+      seedMasters(),
+      ensureDefaultRules(),
+      ensureProjectMasters(),
+    ]);
+    console.log("Demo seed disabled. Admin account ensured; no sample data created.");
+    return;
+  }
+
   // Demo data (staff, attendance history, payroll, tasks, …) is created only
   // once, when the User collection is completely empty. On serverless cold
   // starts against an already-seeded database this skips the expensive work.

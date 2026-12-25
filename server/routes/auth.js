@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
-import { DEFAULT_ACCOUNTS, ensureDefaultAccounts } from "../seed/seed.js";
+import { DEFAULT_ACCOUNTS, ensureAdminAccounts, ensureDefaultAccounts, isDemoSeedEnabled } from "../seed/seed.js";
 
 const router = Router();
 
@@ -72,7 +72,10 @@ router.post("/login", async (req, res, next) => {
       !user &&
       DEFAULT_ACCOUNTS.some((account) => account.email === email)
     ) {
-      await ensureDefaultAccounts();
+      // Demo portals are only resurrected when demo seeding is enabled;
+      // otherwise only the admin account is guaranteed to exist.
+      if (isDemoSeedEnabled()) await ensureDefaultAccounts();
+      else await ensureAdminAccounts();
       user = await User.findOne({ email });
     }
     if (!user)

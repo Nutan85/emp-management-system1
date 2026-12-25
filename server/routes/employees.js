@@ -33,7 +33,6 @@ async function removeUploadedPhoto(url) {
   await fs.unlink(path.join(UPLOAD_DIR, filename)).catch(() => {});
 }
 
-const LOCKED = new Set(['admin@kpindustries.com', 'employee@kpindustries.com']);
 const STAFF_ROLES = ['employee', 'manager', 'admin'];
 const EMPLOYEE_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{1,39}$/;
 
@@ -130,6 +129,21 @@ async function nextEmployeeId() {
   const rows = await User.find({}, 'employeeId');
   const max = rows.reduce((highest, row) => Math.max(highest, Number(row.employeeId) || 0), 10000);
   return String(max + 1);
+}
+
+function isActiveAdmin(user) {
+  return user.role === 'admin' && user.status === 'Active' && !user.isExEmployee;
+}
+
+// Go-live safety: the system must always retain at least one active admin
+// who can sign in and manage accounts.
+async function countOtherActiveAdmins(employeeId) {
+  return User.countDocuments({
+    _id: { $ne: employeeId },
+    role: 'admin',
+    status: 'Active',
+    isExEmployee: { $ne: true },
+  });
 }
 
 router.get('/', requireManagerOrAdmin, requireModule('employees'), async (req, res, next) => {
@@ -241,6 +255,7 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
   try {
     const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
     if (!employee) return res.status(404).json({ message: 'User not found' });
+    const wasActiveAdmin = isActiveAdmin(employee);
     const REQUIRED_LABELS = {
       name: 'Name',
       phone: 'Phone',
@@ -308,6 +323,11 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
         return res.status(400).json({ message: 'Reporting manager is required for employees' });
       }
     }
+    if (wasActiveAdmin && !isActiveAdmin(employee)) {
+      if ((await countOtherActiveAdmins(employee._id)) === 0) {
+        return res.status(400).json({ message: 'Cannot remove the last active admin account' });
+      }
+    }
     Object.assign(employee, money(req.body, employee));
     if (req.body.password) {
       if (String(req.body.password).length < 6) {
@@ -331,8 +351,8 @@ router.post('/:id/deactivate', requireAdmin, async (req, res, next) => {
   try {
     const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    if (LOCKED.has(employee.email)) {
-      return res.status(400).json({ message: 'The default test employee cannot be deactivated' });
+    if (isActiveAdmin(employee) && (await countOtherActiveAdmins(employee._id)) === 0) {
+      return res.status(400).json({ message: 'Cannot deactivate the last active admin account' });
     }
     employee.status = 'Inactive';
     employee.isExEmployee = true;
@@ -362,8 +382,8 @@ router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
     const employee = await User.findOne({ _id: req.params.id, role: { $in: STAFF_ROLES } });
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    if (LOCKED.has(employee.email)) {
-      return res.status(400).json({ message: 'The default test employee cannot be deleted' });
+    if (isActiveAdmin(employee) && (await countOtherActiveAdmins(employee._id)) === 0) {
+      return res.status(400).json({ message: 'Cannot delete the last active admin account' });
     }
     await User.updateMany({ managerId: employee._id }, { $set: { managerId: null } });
     await employee.deleteOne();

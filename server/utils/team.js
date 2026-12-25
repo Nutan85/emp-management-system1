@@ -1,10 +1,12 @@
 import mongoose from 'mongoose';
 import User from '../models/User.js';
 
-// Admin sees every employee (optionally narrowed to one manager); a manager only their own team.
+// Admin sees every active employee (optionally narrowed to one manager); a
+// manager only their own team. Deactivated/ex-employees stay archived.
 export function employeeScope(user, managerId) {
-  if (user.role === 'manager') return { role: 'employee', managerId: user.id };
-  const filter = { role: 'employee' };
+  const active = { isExEmployee: { $ne: true } };
+  if (user.role === 'manager') return { role: 'employee', managerId: user.id, ...active };
+  const filter = { role: 'employee', ...active };
   if (managerId) filter.managerId = managerId;
   return filter;
 }
