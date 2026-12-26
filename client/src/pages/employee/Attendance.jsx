@@ -3,7 +3,7 @@ import { Camera, CameraOff, Clock, ListChecks, LogIn, LogOut, MapPin } from 'luc
 import { api } from '../../api';
 import { Alert, Badge, PageHeader, Spinner, btnGhost, btnPrimary } from '../../components/ui';
 import RegularizationPanel from '../../components/RegularizationPanel';
-import WorkshopTeamAttendance from '../../components/WorkshopTeamAttendance';
+import WorkshopTeamRegister from '../../components/WorkshopTeamRegister';
 import { currentMonthInput, prettyDate, todayInput } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
 import { isWorkshopLead } from '../../lib/workshop';
@@ -245,6 +245,7 @@ export default function EmployeeAttendance() {
           ['history', 'History & punches'],
           ['punch', 'Mark attendance'],
           ['regularization', 'Missed punch / Regularization'],
+          ...(workshopLead ? [['team', 'Team attendance']] : []),
         ].map(([value, label]) => (
           <button
             key={value}
@@ -264,7 +265,9 @@ export default function EmployeeAttendance() {
         <div className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{message}</div>
       )}
 
-      {tab === 'regularization' ? (
+      {tab === 'team' ? (
+        <WorkshopTeamRegister />
+      ) : tab === 'regularization' ? (
         <RegularizationPanel />
       ) : tab === 'punch' ? (
         <div className="grid gap-4 lg:grid-cols-3">
@@ -420,9 +423,6 @@ export default function EmployeeAttendance() {
         </div>
       ) : (
         <>
-          {workshopLead && (
-            <WorkshopTeamAttendance period={period} day={day} month={month} />
-          )}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
               ['Present (filter)', stats.present, 'text-emerald-700 bg-emerald-50'],

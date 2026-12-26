@@ -264,6 +264,7 @@ function slimTeamLog(log) {
     totalHours: log.totalHours || '',
     isLate: Boolean(log.isLate),
     lateMinutes: log.lateMinutes || 0,
+    snapshotUrl: log.snapshotUrl || '',
   };
 }
 
@@ -385,6 +386,9 @@ router.get('/team', async (req, res, next) => {
         notIn: rows.filter((row) => !row.attendance).length,
         onLeave: count(['On Leave']),
         halfDay: count(['Half Day']),
+        late: rows.filter(
+          (row) => row.attendance && (row.attendance.isLate || row.status === 'Late Commers'),
+        ).length,
       },
       rows,
     });
