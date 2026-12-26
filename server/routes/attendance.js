@@ -30,31 +30,48 @@ router.use(requireModule('attendance'));
 // Firoz Ahmad (Workshop Incharge, employee code 10007) only oversees field
 // staff — his attendance view is limited to Helper / Labour / Welder records.
 const SCOPED_ATTENDANCE_DESIGNATIONS = ['Helper', 'Labour', 'Labor', 'Welder'];
+const SCOPED_ATTENDANCE_REGEX = SCOPED_ATTENDANCE_DESIGNATIONS.map(
+  (designation) => new RegExp(`^${designation}$`, 'i'),
+);
 
-function isScopedSupervisor(user) {
-  return (
+function isScopedDesignations(designation) {
+  return SCOPED_ATTENDANCE_REGEX.some((regex) => regex.test(String(designation || '')));
+}
+
+// req.user is only the JWT payload ({ id, role }) — fall back to the user
+// document so the check works regardless of token contents.
+async function isScopedSupervisor(user) {
+  if (
     String(user?.employeeId || '') === '10007' ||
-    /firoz\s*ahmad/i.test(String(user?.name || ''))
+    /fir[ozj]+\s*ahmad/i.test(String(user?.name || ''))
+  ) {
+    return true;
+  }
+  if (!user?.id) return false;
+  const doc = await User.findById(user.id).select('employeeId name').lean();
+  return (
+    String(doc?.employeeId || '') === '10007' ||
+    /fir[ozj]+\s*ahmad/i.test(String(doc?.name || ''))
   );
 }
 
-function attendanceScope(user, managerId) {
+function attendanceScope(user, managerId, scoped) {
   const scope = employeeScope(user, managerId);
-  if (!isScopedSupervisor(user)) return scope;
+  if (!scoped) return scope;
   return {
     ...scope,
     $or: [
-      { designation: { $in: SCOPED_ATTENDANCE_DESIGNATIONS } },
+      { designation: { $in: SCOPED_ATTENDANCE_REGEX } },
       { _id: user.id },
     ],
   };
 }
 
-function canManageAttendance(user, employee) {
+function canManageAttendance(user, employee, scoped) {
   if (managesEmployee(user, employee)) return true;
-  if (!isScopedSupervisor(user) || !employee) return false;
+  if (!scoped || !employee) return false;
   if (String(employee._id) === String(user.id)) return true;
-  return SCOPED_ATTENDANCE_DESIGNATIONS.includes(employee.designation);
+  return isScopedDesignations(employee.designation);
 }
 
 function punchCoords(body, prefix) {
@@ -84,11 +101,11 @@ function summarizeRows(rows) {
   };
 }
 
-async function rollCall(dateStr, user, managerId) {
+async function rollCall(dateStr, user, managerId, scoped) {
   const day = parseDateInput(dateStr);
   const next = new Date(day);
   next.setDate(next.getDate() + 1);
-  const employees = await User.find({ ...attendanceScope(user, managerId), status: 'Active' }).sort({ name: 1 });
+  const employees = await User.find({ ...attendanceScope(user, managerId, scoped), status: 'Active' }).sort({ name: 1 });
   const logs = await Attendance.find({
     employeeId: { $in: employees.map((employee) => employee._id) },
     date: { $gte: day, $lt: next },
@@ -120,14 +137,14 @@ async function rollCall(dateStr, user, managerId) {
 }
 
 // Weekly/monthly roll call: one row per employee per day in the inclusive range.
-async function rollRange(fromStr, toStr, user, managerId) {
+async function rollRange(fromStr, toStr, user, managerId, scoped) {
   const span = eachDay(parseDateInput(fromStr), parseDateInput(toStr));
   const days = (span.length ? span : [startOfDay()]).reverse();
   const first = days[days.length - 1];
   const last = days[0];
   const next = new Date(last);
   next.setDate(next.getDate() + 1);
-  const employees = await User.find({ ...attendanceScope(user, managerId), status: 'Active' }).sort({ name: 1 });
+  const employees = await User.find({ ...attendanceScope(user, managerId, scoped), status: 'Active' }).sort({ name: 1 });
   const employeeIds = employees.map((employee) => employee._id);
   const logs = await Attendance.find({
     employeeId: { $in: employeeIds },
@@ -169,10 +186,11 @@ async function rollRange(fromStr, toStr, user, managerId) {
 
 router.get('/', requireManagerOrAdmin, async (req, res, next) => {
   try {
+    const scoped = await isScopedSupervisor(req.user);
     if (req.query.from && req.query.to) {
-      return res.json(await rollRange(req.query.from, req.query.to, req.user, req.query.managerId));
+      return res.json(await rollRange(req.query.from, req.query.to, req.user, req.query.managerId, scoped));
     }
-    res.json(await rollCall(req.query.date, req.user, req.query.managerId));
+    res.json(await rollCall(req.query.date, req.user, req.query.managerId, scoped));
   } catch (error) {
     next(error);
   }
@@ -203,7 +221,12 @@ router.get('/me', async (req, res, next) => {
     const summary = summarizeRows(
       monthLogs.map((log) => ({ date: log.date, status: log.status, attendance: log })),
     );
-    res.json({ today: todayRecord || null, logs, summary: { month: monthKey, ...summary } });
+    res.json({
+      today: todayRecord || null,
+      logs,
+      summary: { month: monthKey, ...summary },
+      scopedTeam: await isScopedSupervisor(req.user),
+    });
   } catch (error) {
     next(error);
   }
@@ -228,11 +251,98 @@ router.patch('/me/overtime-reason', async (req, res, next) => {
   }
 });
 
+// Scoped workshop attendance for the Workshop Incharge (Firoz Ahmad, 10007):
+// today's roll call plus recent punches for Helper / Labour / Labor / Welder
+// staff only. Every other role gets 403 — they use the manager/admin views.
+router.get('/team', async (req, res, next) => {
+  try {
+    if (!(await isScopedSupervisor(req.user))) {
+      return res.status(403).json({ message: 'Scoped team access required' });
+    }
+    const day = req.query.date ? parseDateInput(req.query.date) : startOfDay();
+    const next = new Date(day);
+    next.setDate(next.getDate() + 1);
+    const employees = await User.find({
+      ...attendanceScope(req.user, undefined, true),
+      status: 'Active',
+    })
+      .sort({ name: 1 })
+      .select('name employeeId employeeCode designation role phone')
+      .lean();
+    const recentStart = new Date(day);
+    recentStart.setDate(recentStart.getDate() - 6);
+    const logs = await Attendance.find({
+      employeeId: { $in: employees.map((employee) => employee._id) },
+      date: { $gte: recentStart, $lt: next },
+    }).lean();
+    const key = (employeeId, date) => `${String(employeeId)}|${toDateKey(date)}`;
+    const byDay = new Map(logs.map((log) => [key(log.employeeId, log.date), log]));
+    const dayKey = toDateKey(day);
+    const rows = employees.map((employee) => {
+      const today = byDay.get(key(employee._id, day)) || null;
+      const recent = logs
+        .filter(
+          (log) =>
+            String(log.employeeId) === String(employee._id) &&
+            toDateKey(log.date) !== dayKey,
+        )
+        .sort((a, b) => new Date(b.date) - new Date(a.date))
+        .slice(0, 5)
+        .map((log) => ({
+          date: toDateKey(log.date),
+          status: log.status,
+          punchInTime: log.punchInTime || '',
+          punchOutTime: log.punchOutTime || '',
+          punchInLat: log.punchInLat ?? null,
+          punchInLng: log.punchInLng ?? null,
+          punchOutLat: log.punchOutLat ?? null,
+          punchOutLng: log.punchOutLng ?? null,
+          totalHours: log.totalHours || '',
+          isLate: Boolean(log.isLate),
+        }));
+      return {
+        employee,
+        status: today?.status || 'Not punched in',
+        attendance: today
+          ? {
+              punchInTime: today.punchInTime || '',
+              punchOutTime: today.punchOutTime || '',
+              punchInLat: today.punchInLat ?? null,
+              punchInLng: today.punchInLng ?? null,
+              punchOutLat: today.punchOutLat ?? null,
+              punchOutLng: today.punchOutLng ?? null,
+              totalHours: today.totalHours || '',
+              isLate: Boolean(today.isLate),
+              lateMinutes: today.lateMinutes || 0,
+            }
+          : null,
+        recent,
+      };
+    });
+    const count = (statuses) =>
+      rows.filter((row) => statuses.includes(row.status)).length;
+    res.json({
+      date: dayKey,
+      stats: {
+        total: rows.length,
+        present: count(['Present', 'Late Commers']),
+        absent: count(['Absent']),
+        notIn: rows.filter((row) => !row.attendance).length,
+        onLeave: count(['On Leave']),
+        halfDay: count(['Half Day']),
+      },
+      rows,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/logs/:employeeId', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const employee = await User.findById(req.params.employeeId);
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    if (!canManageAttendance(req.user, employee)) {
+    if (!canManageAttendance(req.user, employee, await isScopedSupervisor(req.user))) {
       return res.status(403).json({ message: 'This employee is not in your team' });
     }
     const logs = await Attendance.find({ employeeId: employee._id }).sort({ date: -1 }).limit(60);
@@ -338,7 +448,7 @@ router.put('/log', requireManagerOrAdmin, async (req, res, next) => {
     if (!employee || employee.role !== 'employee') {
       return res.status(404).json({ message: 'Employee not found' });
     }
-    if (!canManageAttendance(req.user, employee)) {
+    if (!canManageAttendance(req.user, employee, await isScopedSupervisor(req.user))) {
       return res.status(403).json({ message: 'This employee is not in your team' });
     }
     const day = parseDateInput(req.body.date);
@@ -381,7 +491,7 @@ router.post('/remark', requireManagerOrAdmin, async (req, res, next) => {
     const day = parseDateInput(req.body.date);
     const employee = await User.findById(req.body.employeeId);
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    if (!canManageAttendance(req.user, employee)) {
+    if (!canManageAttendance(req.user, employee, await isScopedSupervisor(req.user))) {
       return res.status(403).json({ message: 'This employee is not in your team' });
     }
     const author = await User.findById(req.user.id);
@@ -407,7 +517,7 @@ router.post('/remark', requireManagerOrAdmin, async (req, res, next) => {
 router.post('/mark-all', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const day = parseDateInput(req.body.date);
-    const employees = await User.find({ ...attendanceScope(req.user, req.body.managerId), status: 'Active' });
+    const employees = await User.find({ ...attendanceScope(req.user, req.body.managerId, await isScopedSupervisor(req.user)), status: 'Active' });
     for (const employee of employees) {
       const existing = await Attendance.findOne({ employeeId: employee._id, date: day });
       if (existing?.status === 'On Leave') continue;
@@ -437,7 +547,7 @@ router.post('/mark-all', requireManagerOrAdmin, async (req, res, next) => {
       }
       await existing.save();
     }
-    res.json(await rollCall(toDateKey(day), req.user, req.body.managerId));
+    res.json(await rollCall(toDateKey(day), req.user, req.body.managerId, await isScopedSupervisor(req.user)));
   } catch (error) {
     next(error);
   }

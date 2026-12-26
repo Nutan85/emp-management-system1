@@ -1,0 +1,15 @@
+import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
+import 'dotenv/config';
+await mongoose.connect(process.env.MONGO_URI);
+const u = await mongoose.connection.db.collection('users').findOne({ employeeId: '10007' });
+const token = jwt.sign({ id: u._id.toString(), role: u.role }, process.env.JWT_SECRET, { expiresIn: '1h' });
+const j = await (await fetch('http://localhost:5000/api/attendance/team', { headers: { Authorization: `Bearer ${token}` } })).json();
+j.rows.forEach(r => console.log(`${r.employee.name} | ${r.employee.designation} | ${r.status} | in:${r.attendance?.punchInTime||'-'} out:${r.attendance?.punchOutTime||'-'} | ${r.attendance?.punchInLat != null ? 'geo✓' : 'geo—'} recent:${r.recent.length}`));
+const admin = await mongoose.connection.db.collection('users').findOne({ employeeId: '10000' });
+const t2 = jwt.sign({ id: admin._id.toString(), role: admin.role }, process.env.JWT_SECRET);
+console.log('admin /team →', (await fetch('http://localhost:5000/api/attendance/team', { headers: { Authorization: `Bearer ${t2}` } })).status);
+const emp = await mongoose.connection.db.collection('users').findOne({ employeeId: '90012' });
+const t3 = jwt.sign({ id: emp._id.toString(), role: emp.role }, process.env.JWT_SECRET);
+console.log('employee /team →', (await fetch('http://localhost:5000/api/attendance/team', { headers: { Authorization: `Bearer ${t3}` } })).status);
+await mongoose.disconnect();

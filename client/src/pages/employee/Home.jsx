@@ -6,6 +6,7 @@ import { Badge, Spinner } from '../../components/ui';
 import WebcamPunch from '../../components/WebcamPunch';
 import { useAuth } from '../../context/AuthContext';
 import { inr, prettyDate, todayInput } from '../../lib/format';
+import { isWorkshopLead } from '../../lib/workshop';
 
 const CLAIM_LABELS = { Expense: 'Expense', Advance: 'Advance / loan' };
 
@@ -15,8 +16,10 @@ export default function EmployeeHome() {
   const [tasks, setTasks] = useState([]);
   const [dailyWork, setDailyWork] = useState(null);
   const [advances, setAdvances] = useState([]);
+  const [team, setTeam] = useState(null);
   const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
+  const workshopLead = isWorkshopLead(user);
 
   useEffect(() => {
     Promise.all([
@@ -33,6 +36,16 @@ export default function EmployeeHome() {
       })
       .catch((err) => setError(err.message));
   }, [refreshKey]);
+
+  useEffect(() => {
+    if (!workshopLead) {
+      setTeam(null);
+      return;
+    }
+    api('/attendance/team')
+      .then(setTeam)
+      .catch(() => setTeam(null));
+  }, [workshopLead, refreshKey]);
 
   const pendingTasks = useMemo(
     () =>
@@ -172,6 +185,44 @@ export default function EmployeeHome() {
           </div>
         </Link>
       </div>
+
+      {workshopLead && team && (
+        <Link
+          to="/employee/attendance"
+          className="group mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm transition hover:border-teal-300 hover:shadow-md"
+        >
+          <div>
+            <p className="text-sm font-semibold text-slate-900">Workshop attendance</p>
+            <p className="text-xs text-slate-500">Helper · Labour · Welder team — today</p>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs font-semibold">
+            <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-emerald-700 ring-1 ring-inset ring-emerald-200">{team.stats.present} in</span>
+            <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-600 ring-1 ring-inset ring-slate-200">{team.stats.notIn} not in</span>
+            <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-rose-700 ring-1 ring-inset ring-rose-200">{team.stats.absent} absent</span>
+            <span className="rounded-lg bg-sky-50 px-2.5 py-1 text-sky-700 ring-1 ring-inset ring-sky-200">{team.stats.onLeave} on leave</span>
+          </div>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            {team.rows.slice(0, 8).map((row) => (
+              <span
+                key={row.employee._id}
+                className={`rounded-md px-2 py-1 text-[11px] font-medium ring-1 ring-inset ${
+                  row.attendance?.punchInTime
+                    ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                    : 'bg-slate-50 text-slate-500 ring-slate-200'
+                }`}
+              >
+                {row.employee.name.split(' ')[0]}
+              </span>
+            ))}
+            {team.rows.length > 8 && (
+              <span className="text-[11px] font-semibold text-slate-400">+{team.rows.length - 8} more</span>
+            )}
+          </div>
+          <span className="flex items-center gap-1 text-xs font-semibold text-teal-700">
+            View all <ArrowUpRight size={13} className="transition group-hover:text-teal-600" />
+          </span>
+        </Link>
+      )}
 
       <div className="mt-4 grid auto-rows-fr gap-4 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
         {links.map(([to, title, subtitle, Icon]) => (

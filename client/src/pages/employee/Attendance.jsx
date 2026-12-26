@@ -61,6 +61,7 @@ export default function EmployeeAttendance() {
   const [clock, setClock] = useState(new Date());
   const [cameraOn, setCameraOn] = useState(false);
   const [overtimeReason, setOvertimeReason] = useState('');
+  const [team, setTeam] = useState(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
@@ -70,6 +71,13 @@ export default function EmployeeAttendance() {
       setData(payload);
       setOvertimeReason((current) => current || payload.today?.overtimeReason || '');
       setError('');
+      if (payload.scopedTeam) {
+        api('/attendance/team')
+          .then(setTeam)
+          .catch(() => setTeam(null));
+      } else {
+        setTeam(null);
+      }
     } catch (err) {
       setError(err.message);
     }
@@ -414,6 +422,91 @@ export default function EmployeeAttendance() {
         </div>
       ) : (
         <>
+          {team && (
+            <section className="mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="font-semibold">Workshop team attendance</h2>
+                  <p className="text-xs text-slate-500">
+                    Helper · Labour · Welder staff — {prettyDate(team.date)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs font-semibold">
+                  <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-emerald-700 ring-1 ring-inset ring-emerald-200">{team.stats.present} in</span>
+                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-600 ring-1 ring-inset ring-slate-200">{team.stats.notIn} not in</span>
+                  <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-rose-700 ring-1 ring-inset ring-rose-200">{team.stats.absent} absent</span>
+                  <span className="rounded-lg bg-sky-50 px-2.5 py-1 text-sky-700 ring-1 ring-inset ring-sky-200">{team.stats.onLeave} on leave</span>
+                  <span className="rounded-lg bg-amber-50 px-2.5 py-1 text-amber-800 ring-1 ring-inset ring-amber-200">{team.stats.halfDay} half shift</span>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                    <tr>
+                      {['Employee', 'Role', 'Status', 'Punch in', 'Punch out', 'Hours', 'Location'].map((heading) => (
+                        <th key={heading} className="px-4 py-2.5 font-semibold">{heading}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {team.rows.map((row) => (
+                      <tr key={row.employee._id} className="border-t border-slate-100">
+                        <td className="px-4 py-2.5">
+                          <p className="font-medium text-slate-900">{row.employee.name}</p>
+                          <p className="text-xs text-slate-400">{row.employee.employeeId || row.employee.employeeCode}</p>
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-600">{row.employee.designation || '—'}</td>
+                        <td className="px-4 py-2.5"><Badge value={row.status} /></td>
+                        <td className="px-4 py-2.5 font-medium">{row.attendance?.punchInTime || '—'}</td>
+                        <td className="px-4 py-2.5 font-medium">{row.attendance?.punchOutTime || '—'}</td>
+                        <td className="px-4 py-2.5 text-slate-600">{row.attendance?.totalHours || '—'}</td>
+                        <td className="px-4 py-2.5">
+                          {row.attendance?.punchInLat != null ? (
+                            <a
+                              className="text-teal-700 underline"
+                              href={`https://www.google.com/maps?q=${row.attendance.punchInLat},${row.attendance.punchInLng}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Lat: {Number(row.attendance.punchInLat).toFixed(4)}, Lng: {Number(row.attendance.punchInLng).toFixed(4)}
+                            </a>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {team.rows.length === 0 && (
+                      <tr><td className="px-4 py-6 text-center text-sm text-slate-400" colSpan={7}>No Helper / Labour / Welder staff found.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {team.rows.some((row) => row.recent.length) && (
+                <div className="border-t border-slate-100 px-4 py-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Recent punches</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {team.rows
+                      .flatMap((row) =>
+                        row.recent.map((log) => ({ ...log, name: row.employee.name })),
+                      )
+                      .sort((a, b) => (a.date < b.date ? 1 : -1))
+                      .slice(0, 10)
+                      .map((log, index) => (
+                        <span
+                          key={index}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 ring-1 ring-inset ring-slate-200"
+                        >
+                          <span className="font-semibold text-slate-800">{log.name.split(' ')[0]}</span>
+                          {log.date.slice(5)} · {log.punchInTime || '—'}–{log.punchOutTime || '—'}
+                          <Badge value={log.status} />
+                        </span>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
               ['Present (filter)', stats.present, 'text-emerald-700 bg-emerald-50'],
