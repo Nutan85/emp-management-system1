@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { LayoutGrid, List, Plus } from 'lucide-react';
 import { api } from '../../api';
-import { Alert, Avatar, Badge, Field, Modal, PageHeader, Spinner, btnDanger, btnGhost, btnPrimary, inputClass } from '../../components/ui';
+import { Alert, Avatar, Badge, Field, Modal, PageHeader, Spinner, btnDanger, btnGhost, btnPrimary, inputClass, labelClass } from '../../components/ui';
 import { inr } from '../../lib/format';
 import { DESIGNATIONS } from '../../lib/designations';
 import { useAuth } from '../../context/AuthContext';
@@ -75,6 +75,9 @@ export default function AdminEmployees() {
   const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
   const [confirm, setConfirm] = useState(null);
+  const [quickAdd, setQuickAdd] = useState(null); // { kind: 'branch' | 'department' }
+  const [quickAddName, setQuickAddName] = useState('');
+  const [quickAddBusy, setQuickAddBusy] = useState(false);
 
   async function load(query = search, nextScope = scope) {
     try {
@@ -108,27 +111,28 @@ export default function AdminEmployees() {
     }));
   }
 
-  async function quickAddBranch() {
-    const name = window.prompt('New branch name:');
-    if (!name?.trim()) return;
+  async function saveQuickAdd(event) {
+    event.preventDefault();
+    const name = quickAddName.trim();
+    if (!name || !quickAdd) return;
+    setQuickAddBusy(true);
+    setError('');
     try {
-      const { branch } = await api('/settings/branches', { method: 'POST', body: { name: name.trim() } });
-      setBranches((prev) => [...prev, branch]);
-      onBranchChange(branch.name);
+      if (quickAdd.kind === 'branch') {
+        const { branch } = await api('/settings/branches', { method: 'POST', body: { name } });
+        setBranches((prev) => [...prev, branch]);
+        onBranchChange(branch.name);
+      } else {
+        const { department } = await api('/settings/departments', { method: 'POST', body: { name } });
+        setDepartments((prev) => [...prev, department.name]);
+        setForm((prev) => ({ ...prev, department: department.name }));
+      }
+      setQuickAdd(null);
+      setQuickAddName('');
     } catch (err) {
       setError(err.message);
-    }
-  }
-
-  async function quickAddDepartment() {
-    const name = window.prompt('New department name:');
-    if (!name?.trim()) return;
-    try {
-      const { department } = await api('/settings/departments', { method: 'POST', body: { name: name.trim() } });
-      setDepartments((prev) => [...prev, department.name]);
-      setForm((prev) => ({ ...prev, department: department.name }));
-    } catch (err) {
-      setError(err.message);
+    } finally {
+      setQuickAddBusy(false);
     }
   }
 
@@ -266,7 +270,14 @@ export default function AdminEmployees() {
               <div className="flex items-start gap-3">
                 <Avatar name={employee.name} src={employee.profilePhoto} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold">{employee.name}</p>
+                  <p className="truncate font-semibold">
+                    {employee.name}
+                    {employee.isDemo && (
+                      <span className="ml-1.5 inline-flex rounded-full bg-violet-50 px-2 py-0.5 align-middle text-[10px] font-bold uppercase tracking-wide text-violet-700 ring-1 ring-inset ring-violet-200">
+                        Demo
+                      </span>
+                    )}
+                  </p>
                   <p className="text-xs text-slate-400">{employee.employeeCode || employee.employeeId} · {employee.email}</p>
                   {employee.role !== 'employee' && (
                     <span className="mt-1 inline-flex rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-semibold capitalize text-teal-700 ring-1 ring-inset ring-teal-200">
@@ -320,7 +331,14 @@ export default function AdminEmployees() {
                   className="cursor-pointer border-t border-slate-100 transition hover:bg-slate-50"
                 >
                   <td className="px-4 py-3">
-                    <p className="font-medium">{employee.name}</p>
+                    <p className="font-medium">
+                      {employee.name}
+                      {employee.isDemo && (
+                        <span className="ml-1.5 inline-flex rounded-full bg-violet-50 px-2 py-0.5 align-middle text-[10px] font-bold uppercase tracking-wide text-violet-700 ring-1 ring-inset ring-violet-200">
+                          Demo
+                        </span>
+                      )}
+                    </p>
                     <p className="text-xs text-slate-400">{employee.employeeCode || employee.employeeId}</p>
                   </td>
                   <td className="px-4 py-3">{employee.designation}</td>
@@ -449,20 +467,31 @@ export default function AdminEmployees() {
               </select>
             </Field>
             <Field label="Branch">
-              <select
-                className={inputClass}
-                value={form.branch}
-                onChange={(event) => (event.target.value === '__add__' ? quickAddBranch() : onBranchChange(event.target.value))}
-              >
-                <option value="">Select branch…</option>
-                {canQuickAdd && <option value="__add__">+ Add new branch…</option>}
-                {[
-                  ...branches.map((branch) => branch.name),
-                  ...(form.branch && !branches.some((branch) => branch.name === form.branch) ? [form.branch] : []),
-                ].map((name) => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-              </select>
+              <div className="flex gap-1.5">
+                <select
+                  className={`${inputClass} flex-1`}
+                  value={form.branch}
+                  onChange={(event) => onBranchChange(event.target.value)}
+                >
+                  <option value="">Select branch…</option>
+                  {[
+                    ...branches.map((branch) => branch.name),
+                    ...(form.branch && !branches.some((branch) => branch.name === form.branch) ? [form.branch] : []),
+                  ].map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+                {canQuickAdd && (
+                  <button
+                    type="button"
+                    className={`${btnGhost} shrink-0 px-2.5`}
+                    title="Add new branch"
+                    onClick={() => { setQuickAdd({ kind: 'branch' }); setQuickAddName(''); }}
+                  >
+                    + Add
+                  </button>
+                )}
+              </div>
               <p className="mt-1 text-[11px] text-slate-400">Manage branches in Settings.</p>
               <ErrorText message={errors.branch} />
             </Field>
@@ -476,20 +505,31 @@ export default function AdminEmployees() {
               <ErrorText message={errors.location} />
             </Field>
             <Field label="Department">
-              <select
-                className={inputClass}
-                value={form.department}
-                onChange={(event) => (event.target.value === '__add__' ? quickAddDepartment() : setForm({ ...form, department: event.target.value }))}
-              >
-                <option value="">Select department…</option>
-                {canQuickAdd && <option value="__add__">+ Add new department…</option>}
-                {[
-                  ...departments,
-                  ...(form.department && !departments.includes(form.department) ? [form.department] : []),
-                ].map((name) => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-              </select>
+              <div className="flex gap-1.5">
+                <select
+                  className={`${inputClass} flex-1`}
+                  value={form.department}
+                  onChange={(event) => setForm({ ...form, department: event.target.value })}
+                >
+                  <option value="">Select department…</option>
+                  {[
+                    ...departments,
+                    ...(form.department && !departments.includes(form.department) ? [form.department] : []),
+                  ].map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+                {canQuickAdd && (
+                  <button
+                    type="button"
+                    className={`${btnGhost} shrink-0 px-2.5`}
+                    title="Add new department"
+                    onClick={() => { setQuickAdd({ kind: 'department' }); setQuickAddName(''); }}
+                  >
+                    + Add
+                  </button>
+                )}
+              </div>
               <p className="mt-1 text-[11px] text-slate-400">Manage departments in Settings.</p>
               <ErrorText message={errors.department} />
             </Field>
@@ -515,6 +555,35 @@ export default function AdminEmployees() {
             <div className="sm:col-span-2 flex justify-end gap-2">
               <button type="button" className={btnGhost} onClick={() => setForm(null)}>Cancel</button>
               <button className={btnPrimary} type="submit">Save employee</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {quickAdd && (
+        <Modal
+          title={quickAdd.kind === 'branch' ? 'Add new branch' : 'Add new department'}
+          onClose={() => setQuickAdd(null)}
+        >
+          <form onSubmit={saveQuickAdd} className="space-y-4">
+            <label className="block">
+              <span className={labelClass}>
+                {quickAdd.kind === 'branch' ? 'Branch name' : 'Department name'}
+              </span>
+              <input
+                className={inputClass}
+                value={quickAddName}
+                onChange={(event) => setQuickAddName(event.target.value)}
+                placeholder={quickAdd.kind === 'branch' ? 'e.g. Katraj Branch' : 'e.g. Production'}
+                autoFocus
+                required
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={btnGhost} onClick={() => setQuickAdd(null)}>Cancel</button>
+              <button className={btnPrimary} type="submit" disabled={quickAddBusy}>
+                {quickAddBusy ? 'Saving…' : 'Save & select'}
+              </button>
             </div>
           </form>
         </Modal>

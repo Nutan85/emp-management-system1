@@ -26,6 +26,8 @@ import Expense from '../models/Expense.js';
 import AdvancePayment from '../models/AdvancePayment.js';
 import Payroll from '../models/Payroll.js';
 import Task from '../models/Task.js';
+import Conversation from '../models/Conversation.js';
+import Message from '../models/Message.js';
 
 const ENABLED = process.env.SEED_TEST_DATA === 'true' || process.argv.includes('--force');
 const WIPE = process.argv.includes('--wipe');
@@ -120,7 +122,16 @@ async function seed() {
     managerId: m2._id, salary: 16000,
   });
 
-  const employees = [e1, e2, e3, e4];
+  // Include any pre-existing demo/test profiles (test*@… emails) so every
+  // module has data for the people testers actually log in as.
+  const DEMO_EMAIL = /(^|[._-])test\d*(@|[._-]|$)/i;
+  const seededIds = [e1, e2, e3, e4].map((user) => user._id);
+  const extraDemo = await User.find({
+    email: { $regex: 'test', $options: 'i' },
+    _id: { $nin: seededIds },
+    role: { $in: ['employee', 'manager'] },
+  }).limit(8).lean();
+  const employees = [...[e1, e2, e3, e4], ...extraDemo];
   const now = new Date();
   const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
@@ -231,7 +242,43 @@ async function seed() {
     );
   }
 
-  console.log(`Test data seeded: 2 managers, 4 employees, attendance/expenses/leaves/advances/payroll/tasks/daily-work for ${monthKey}.`);
+  // Chat: a demo group thread so the Chat module isn't empty during testing.
+  const memberIds = employees.map((user) => user._id);
+  let room = await Conversation.findOne({ roomKey: 'demo-team-chat' });
+  if (!room) {
+    room = await Conversation.create({
+      type: 'group',
+      name: 'Demo Team',
+      description: 'Seeded demo group for testing',
+      roomKey: 'demo-team-chat',
+      createdBy: memberIds[0] || null,
+      members: memberIds,
+    });
+    const chatSeeds = [
+      'Good morning team — please confirm today\'s site visits.',
+      'Confirmed. I will be at the Katraj site by 10 AM.',
+      'Materials for the welding job have arrived.',
+      'Thanks everyone, have a productive day!',
+    ];
+    const senderIds = [...memberIds, ...memberIds.slice(0, 2)];
+    const messages = chatSeeds.map((text, index) => ({
+      roomId: room._id,
+      senderId: senderIds[index % senderIds.length],
+      type: 'text',
+      text,
+      createdAt: new Date(now.getTime() - (chatSeeds.length - index) * 3600000),
+    }));
+    await Message.insertMany(messages);
+    room.lastMessageAt = messages[messages.length - 1].createdAt;
+    await room.save();
+  } else {
+    // Keep membership in sync without touching existing messages.
+    const merged = new Set([...(room.members || []).map(String), ...memberIds.map(String)]);
+    room.members = [...merged].map((id) => new mongoose.Types.ObjectId(id));
+    await room.save();
+  }
+
+  console.log(`Test data seeded: 2 managers, 4 employees (+${extraDemo.length} existing demo profiles), attendance/expenses/leaves/advances/payroll/tasks/daily-work/chat for ${monthKey}.`);
   console.log('Passwords for all test accounts: Test@123');
 }
 

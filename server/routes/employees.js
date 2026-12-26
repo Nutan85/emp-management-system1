@@ -206,7 +206,14 @@ router.get('/', requireManagerOrAdmin, requireModule('employees'), async (req, r
       ];
     }
     const employees = await User.find(filter).sort({ employeeId: 1 }).select('-password').lean();
-    res.json({ employees });
+    // Flag seeded/test profiles so the directory can badge them as demo data.
+    const DEMO_EMAIL = /(^|[._-])test\d*(@|[._-]|$)/i;
+    res.json({
+      employees: employees.map((employee) => ({
+        ...employee,
+        isDemo: DEMO_EMAIL.test(String(employee.email || '')),
+      })),
+    });
   } catch (error) {
     next(error);
   }

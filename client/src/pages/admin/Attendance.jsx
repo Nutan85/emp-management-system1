@@ -399,29 +399,7 @@ export default function AdminAttendance() {
                           <span className="text-slate-400">—</span>
                         )}
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
-                          <Badge value={row.status} />
-                          <button
-                            type="button"
-                            title="Mark Present"
-                            disabled={Boolean(toggling) || row.status === 'Present'}
-                            onClick={() => setDayStatus(row, 'Present')}
-                            className="rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-40"
-                          >
-                            P
-                          </button>
-                          <button
-                            type="button"
-                            title="Mark Absent"
-                            disabled={Boolean(toggling) || row.status === 'Absent'}
-                            onClick={() => setDayStatus(row, 'Absent')}
-                            className="rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-40"
-                          >
-                            A
-                          </button>
-                        </div>
-                      </td>
+                      <td className="px-4 py-3"><Badge value={row.status} /></td>
                       <td className="px-4 py-3">
                         {row.attendance?.snapshotUrl ? (
                           <button type="button" onClick={() => setShot(row.attendance.snapshotUrl)}>
@@ -433,6 +411,22 @@ export default function AdminAttendance() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={Boolean(toggling) || row.status === 'Present'}
+                            onClick={() => setDayStatus(row, 'Present')}
+                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-40"
+                          >
+                            Present
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(toggling) || row.status === 'Absent'}
+                            onClick={() => setDayStatus(row, 'Absent')}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-40"
+                          >
+                            Absent
+                          </button>
                           <button type="button" className={btnGhost} onClick={() => openLogs(row.employee._id)}>View Logs</button>
                           <button type="button" className={btnGhost} onClick={() => { setRemark(row); setText(''); }}>Add Remark</button>
                         </div>
