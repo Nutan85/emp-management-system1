@@ -8,6 +8,7 @@ const userSchema = new mongoose.Schema(
     email: { type: String, lowercase: true, trim: true },
     password: { type: String },
     mustChangePassword: { type: Boolean, default: false },
+    isDemo: { type: Boolean, default: false },
     // Password-reset OTP (hashed, short-lived).
     otpHash: { type: String, default: '', select: false },
     otpExpires: { type: Date, default: null },

@@ -53,11 +53,12 @@ async function upsertUser(data) {
       mustChangePassword: false,
       status: 'Active',
       isExEmployee: false,
+      isDemo: true,
     });
     await existing.save();
     return existing;
   }
-  return User.create({ ...data, password: hashed, mustChangePassword: false });
+  return User.create({ ...data, password: hashed, mustChangePassword: false, isDemo: true });
 }
 
 async function seed() {
@@ -122,16 +123,9 @@ async function seed() {
     managerId: m2._id, salary: 16000,
   });
 
-  // Include any pre-existing demo/test profiles (test*@… emails) so every
-  // module has data for the people testers actually log in as.
-  const DEMO_EMAIL = /(^|[._-])test\d*(@|[._-]|$)/i;
-  const seededIds = [e1, e2, e3, e4].map((user) => user._id);
-  const extraDemo = await User.find({
-    email: { $regex: 'test', $options: 'i' },
-    _id: { $nin: seededIds },
-    role: { $in: ['employee', 'manager'] },
-  }).limit(8).lean();
-  const employees = [...[e1, e2, e3, e4], ...extraDemo];
+  // Module data is attached ONLY to the explicitly flagged demo accounts
+  // created above (isDemo: true) — never to real employee profiles.
+  const employees = [e1, e2, e3, e4];
   const now = new Date();
   const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
@@ -278,7 +272,7 @@ async function seed() {
     await room.save();
   }
 
-  console.log(`Test data seeded: 2 managers, 4 employees (+${extraDemo.length} existing demo profiles), attendance/expenses/leaves/advances/payroll/tasks/daily-work/chat for ${monthKey}.`);
+  console.log(`Test data seeded: 2 managers, 4 demo employees, attendance/expenses/leaves/advances/payroll/tasks/daily-work/chat for ${monthKey}.`);
   console.log('Passwords for all test accounts: Test@123');
 }
 

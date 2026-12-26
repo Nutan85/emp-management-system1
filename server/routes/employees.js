@@ -211,7 +211,7 @@ router.get('/', requireManagerOrAdmin, requireModule('employees'), async (req, r
     res.json({
       employees: employees.map((employee) => ({
         ...employee,
-        isDemo: DEMO_EMAIL.test(String(employee.email || '')),
+        isDemo: employee.isDemo || DEMO_EMAIL.test(String(employee.email || '')),
       })),
     });
   } catch (error) {
