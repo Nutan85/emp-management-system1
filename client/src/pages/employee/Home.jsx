@@ -138,11 +138,60 @@ export default function EmployeeHome() {
             {todayWork ? 'Update daily work' : 'Submit daily work'} <ArrowUpRight size={14} className="transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
           </span>
         </Link>
-
-        <WebcamPunch onPunched={() => setRefreshKey((key) => key + 1)} />
       </div>
 
-      <div className="mt-4 grid auto-rows-fr gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <div className="mt-4 grid gap-4 lg:grid-cols-12">
+        <div className="lg:col-span-7">
+          <WebcamPunch onPunched={() => setRefreshKey((key) => key + 1)} />
+        </div>
+        <Link
+          to="/employee/attendance"
+          className="group flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-500/40 hover:shadow-md lg:col-span-5"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Today's attendance</h2>
+            <span className="flex items-center gap-1 text-xs font-semibold text-teal-700">
+              Details <ArrowUpRight size={13} className="transition group-hover:text-teal-600" />
+            </span>
+          </div>
+          <div className="mt-3 space-y-2 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Status</span>
+              <Badge value={data.today?.punchInTime || data.today?.punchOutTime ? data.today.status : 'Not punched in'} />
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Punch in</span>
+              <span className="font-semibold">{data.today?.punchInTime || '—'}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Punch out</span>
+              <span className="font-semibold">{data.today?.punchOutTime || '—'}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Hours</span>
+              <span className="font-semibold">{data.today?.totalHours || '—'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Location</span>
+              {data.today?.punchInLat != null ? (
+                <a
+                  className="truncate font-semibold text-teal-700 underline"
+                  href={`https://www.google.com/maps?q=${data.today.punchInLat},${data.today.punchInLng}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  Lat: {Number(data.today.punchInLat).toFixed(4)}, Lng: {Number(data.today.punchInLng).toFixed(4)}
+                </a>
+              ) : (
+                <span className="font-semibold text-slate-400">—</span>
+              )}
+            </div>
+          </div>
+        </Link>
+      </div>
+
+      <div className="mt-4 grid auto-rows-fr gap-4 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
         {links.map(([to, title, subtitle, Icon]) => (
           <Link
             key={to}
