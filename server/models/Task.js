@@ -14,6 +14,7 @@ const taskSchema = new mongoose.Schema(
     assignedByRole: { type: String, default: '', trim: true },
     pendingReason: { type: String, default: '', trim: true },
     pendingReasonAt: { type: Date, default: null },
+    seedTag: { type: String, default: '', trim: true },
   },
   { timestamps: true }
 );

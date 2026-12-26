@@ -40,6 +40,7 @@ const attendanceSchema = new mongoose.Schema(
       default: 'Present',
     },
     remarks: [remarkSchema],
+    seedTag: { type: String, default: '', trim: true },
   },
   { timestamps: true }
 );

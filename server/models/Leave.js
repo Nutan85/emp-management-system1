@@ -16,6 +16,7 @@ const leaveSchema = new mongoose.Schema(
     remark: { type: String, default: '', trim: true },
     remarkBy: { type: String, default: '', trim: true },
     decidedAt: { type: Date },
+    seedTag: { type: String, default: '', trim: true },
   },
   { timestamps: true }
 );

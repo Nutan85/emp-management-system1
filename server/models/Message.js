@@ -82,6 +82,7 @@ const messageSchema = new mongoose.Schema(
     sticker: { type: String, default: '', trim: true },
     favoritedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     pinnedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+    seedTag: { type: String, default: '', trim: true },
   },
   { timestamps: true }
 );

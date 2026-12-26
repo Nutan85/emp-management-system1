@@ -28,6 +28,7 @@ const payrollSchema = new mongoose.Schema(
     uploadedAt: { type: Date },
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     notes: { type: String, default: '', trim: true },
+    seedTag: { type: String, default: '', trim: true },
   },
   { timestamps: true }
 );

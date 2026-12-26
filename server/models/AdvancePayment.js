@@ -15,6 +15,7 @@ const advancePaymentSchema = new mongoose.Schema(
     reviewedByName: { type: String, default: '', trim: true },
     reviewedByRole: { type: String, default: '', trim: true },
     decidedAt: { type: Date },
+    seedTag: { type: String, default: '', trim: true },
   },
   { timestamps: true }
 );
