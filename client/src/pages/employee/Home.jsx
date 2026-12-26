@@ -89,9 +89,13 @@ export default function EmployeeHome() {
 
   return (
     <div>
-      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">KP Industries</p>
-      <h1 className="mt-1 text-2xl font-semibold tracking-tight">Hello, {user?.name?.split(' ')[0]}</h1>
-      <p className="mt-1 text-sm text-slate-500">{user?.designation} · {user?.department} · ID {user?.employeeId}</p>
+      <header className="pb-2 pt-1">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">KP Industries</p>
+        <h1 className="mt-1.5 text-2xl font-semibold leading-snug tracking-tight">Hello, {user?.name?.split(' ')[0]}</h1>
+        <p className="mt-1.5 break-words text-sm leading-relaxed text-slate-500">
+          {user?.designation} · {user?.department} · ID {user?.employeeId}
+        </p>
+      </header>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-12">
         <Link

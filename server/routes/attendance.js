@@ -246,15 +246,20 @@ router.post('/punch', upload.single('snapshot'), async (req, res, next) => {
   try {
     if (req.user.role !== 'employee') return res.status(403).json({ message: 'Employee access required' });
     const action = req.body.action === 'out' ? 'out' : 'in';
-    if (!req.file) return res.status(400).json({ message: 'A webcam snapshot is required to mark attendance' });
-    if (!req.file.mimetype.startsWith('image/')) {
+    // A webcam snapshot is required by default; clients may explicitly opt into
+    // a snapshot-less punch (e.g. camera blocked) via allowNoSnapshot=true.
+    const noSnapshot = !req.file;
+    if (noSnapshot && req.body.allowNoSnapshot !== 'true') {
+      return res.status(400).json({ message: 'A webcam snapshot is required to mark attendance' });
+    }
+    if (req.file && !req.file.mimetype.startsWith('image/')) {
       return res.status(400).json({ message: 'Snapshot must be an image' });
     }
 
     const day = istToday();
     const capturedAt = new Date();
     const stamp = formatTimeIST(capturedAt);
-    const snapshotUrl = `/api/media/${await saveUpload(req.file, req.user.id)}`;
+    const snapshotUrl = req.file ? `/api/media/${await saveUpload(req.file, req.user.id)}` : '';
     const location = String(req.body.location || '').trim().slice(0, 180) || 'Location unavailable';
     const employee = await User.findById(req.user.id).select('managerId');
     let record = await Attendance.findOne({ employeeId: req.user.id, date: day });

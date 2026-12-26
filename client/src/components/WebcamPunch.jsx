@@ -28,6 +28,8 @@ export default function WebcamPunch({ onPunched }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
   const [cameraOn, setCameraOn] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const [allowNoSnapshot, setAllowNoSnapshot] = useState(false);
   const [geoNote, setGeoNote] = useState('');
   const [clock, setClock] = useState(new Date());
   const [overtimeReason, setOvertimeReason] = useState('');
@@ -55,26 +57,53 @@ export default function WebcamPunch({ onPunched }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function startCamera() {
-    setError('');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-      setCameraOn(true);
-    } catch (err) {
-      setError(err.message || 'Camera access was blocked');
-    }
-  }
-
   function stopCamera() {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
     setCameraOn(false);
+  }
+
+  function cameraErrorMessage(err) {
+    if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') {
+      return 'Camera permission denied — allow camera access in your browser to punch with a snapshot.';
+    }
+    if (err?.name === 'NotReadableError' || err?.name === 'TrackStartError' || err?.name === 'AbortError') {
+      return 'Camera is in use by another app or tab. Close it and tap Retry.';
+    }
+    if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') {
+      return 'No camera found on this device.';
+    }
+    return err?.message || 'Could not start the camera';
+  }
+
+  async function startCamera() {
+    setCameraError('');
+    // Always release any previous stream before requesting a new one.
+    stopCamera();
+    const attempts = [
+      { video: { width: { ideal: 640 }, height: { ideal: 480 } } },
+      { video: true },
+      { video: { facingMode: 'user' } },
+    ];
+    let lastError = null;
+    for (const constraints of attempts) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+        setCameraOn(true);
+        return;
+      } catch (err) {
+        lastError = err;
+        // Permission/device errors won't be fixed by retrying with other constraints.
+        if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(err?.name)) break;
+      }
+    }
+    setCameraError(cameraErrorMessage(lastError));
   }
 
   function captureSnapshot() {
@@ -104,11 +133,22 @@ export default function WebcamPunch({ onPunched }) {
     setError('');
     setMessage('');
     try {
-      const snapshot = await captureSnapshot();
+      let snapshot = null;
+      if (!allowNoSnapshot) {
+        try {
+          snapshot = await captureSnapshot();
+        } catch (err) {
+          setCameraError(`${err.message} — enable "Punch without camera" below or tap Camera to retry.`);
+          setAllowNoSnapshot(true);
+          setBusy('');
+          return;
+        }
+      }
       const geo = await readLocation();
       setGeoNote(geo?.denied ? 'Location permission denied — punch saved without GPS.' : '');
       const formData = new FormData();
-      formData.append('snapshot', snapshot, 'snapshot.jpg');
+      if (snapshot) formData.append('snapshot', snapshot, 'snapshot.jpg');
+      else formData.append('allowNoSnapshot', 'true');
       formData.append('action', action);
       formData.append(
         'location',
@@ -157,8 +197,20 @@ export default function WebcamPunch({ onPunched }) {
       </div>
 
       {error && <p className="mt-2 text-xs text-rose-600">{error}</p>}
+      {cameraError && <p className="mt-2 text-xs font-medium text-amber-700">{cameraError}</p>}
       {message && <p className="mt-2 text-xs font-medium text-emerald-700">{message}</p>}
       {geoNote && <p className="mt-2 text-xs font-medium text-amber-700">{geoNote}</p>}
+      {!cameraOn && (
+        <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-500">
+          <input
+            type="checkbox"
+            checked={allowNoSnapshot}
+            onChange={(event) => setAllowNoSnapshot(event.target.checked)}
+            className="h-3.5 w-3.5 accent-teal-700"
+          />
+          Punch without camera snapshot
+        </label>
+      )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {cameraOn ? (
