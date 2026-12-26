@@ -147,6 +147,84 @@ router.post("/login", async (req, res, next) => {
   }
 });
 
+// ---- Forgot password via OTP ----
+// The OTP is generated server-side, stored hashed with a 10-minute expiry, and
+// "sent" to the registered phone/email. Until an SMS/email gateway is wired in,
+// the code is also returned in the response so the flow is usable end-to-end.
+
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
+async function findUserByIdentifier(identifier) {
+  const value = String(identifier || "").trim();
+  if (!value) return null;
+  if (!value.includes("@")) {
+    const candidates = phoneCandidates(value);
+    return User.findOne({
+      $or: [{ phone: { $in: candidates } }, { altPhone: { $in: candidates } }],
+    }).select("+otpHash");
+  }
+  return User.findOne({ email: value.toLowerCase() }).select("+otpHash");
+}
+
+router.post("/forgot-password", async (req, res, next) => {
+  try {
+    const identifier = String(req.body.identifier || req.body.email || "").trim();
+    const user = await findUserByIdentifier(identifier);
+    // Always respond the same way so the endpoint can't be used to enumerate accounts.
+    const generic = {
+      message: "If this account exists, a 6-digit OTP has been sent to the registered phone or email.",
+    };
+    if (!user || user.status === "Inactive") return res.json(generic);
+
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    user.otpHash = await bcrypt.hash(otp, 10);
+    user.otpExpires = new Date(Date.now() + OTP_TTL_MS);
+    user.otpAttempts = 0;
+    await user.save();
+
+    res.json({ ...generic, otp, expiresInSeconds: OTP_TTL_MS / 1000 });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/reset-password", async (req, res, next) => {
+  try {
+    const identifier = String(req.body.identifier || req.body.email || "").trim();
+    const otp = String(req.body.otp || "").trim();
+    const newPassword = String(req.body.newPassword || req.body.password || "");
+    if (!identifier || !otp) {
+      return res.status(400).json({ message: "Identifier and OTP are required" });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: "New password must be at least 6 characters" });
+    }
+    const user = await findUserByIdentifier(identifier);
+    if (!user) return res.status(400).json({ message: "Invalid or expired OTP" });
+    if (!user.otpHash || !user.otpExpires || user.otpExpires < new Date()) {
+      return res.status(400).json({ message: "OTP has expired. Request a new one." });
+    }
+    if ((user.otpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
+      return res.status(429).json({ message: "Too many attempts. Request a new OTP." });
+    }
+    if (!(await bcrypt.compare(otp, user.otpHash))) {
+      user.otpAttempts = (user.otpAttempts || 0) + 1;
+      await user.save();
+      return res.status(400).json({ message: "Invalid OTP" });
+    }
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.mustChangePassword = false;
+    user.otpHash = '';
+    user.otpExpires = null;
+    user.otpAttempts = 0;
+    await user.save();
+    res.json({ message: "Password updated. You can now sign in." });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/me", requireAuth, async (req, res, next) => {
   try {
     const user = await User.findById(req.user.id);

@@ -32,12 +32,16 @@ function weekRange(value) {
 function readLocation() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) {
-      resolve('Location unavailable');
+      resolve(null);
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      (position) => resolve(`${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`),
-      () => resolve('Location unavailable'),
+      (position) => resolve({
+        label: `${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`,
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      }),
+      () => resolve(null),
       { timeout: 6000 },
     );
   });
@@ -136,11 +140,15 @@ export default function EmployeeAttendance() {
     setMessage('');
     try {
       const snapshot = await captureSnapshot();
-      const location = await readLocation();
+      const geo = await readLocation();
       const formData = new FormData();
       formData.append('snapshot', snapshot, 'snapshot.jpg');
       formData.append('action', action);
-      formData.append('location', location);
+      formData.append('location', geo?.label || 'Location unavailable');
+      if (geo) {
+        formData.append('latitude', geo.latitude);
+        formData.append('longitude', geo.longitude);
+      }
       if (overtimeReason.trim()) formData.append('overtimeReason', overtimeReason.trim());
       const payload = await api('/attendance/punch', { method: 'POST', formData });
       setMessage(payload.message || 'Attendance marked');
@@ -442,7 +450,7 @@ export default function EmployeeAttendance() {
               <table className="min-w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <tr>
-                    {['Date', 'Day', 'Status', 'Punch in', 'Punch out', 'Hours', 'Late', 'Overtime', 'Snapshot'].map((heading) => (
+                    {['Date', 'Day', 'Status', 'Punch in', 'Punch out', 'Hours', 'Late', 'Overtime', 'Location', 'Snapshot'].map((heading) => (
                       <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
                     ))}
                   </tr>
@@ -477,6 +485,34 @@ export default function EmployeeAttendance() {
                             </>
                           ) : (
                             <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {log.punchInLat != null || log.punchOutLat != null ? (
+                            <div className="space-y-0.5 text-xs">
+                              {log.punchInLat != null && (
+                                <a
+                                  className="block text-teal-700 underline"
+                                  href={`https://www.google.com/maps?q=${log.punchInLat},${log.punchInLng}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  In {Number(log.punchInLat).toFixed(4)}, {Number(log.punchInLng).toFixed(4)}
+                                </a>
+                              )}
+                              {log.punchOutLat != null && (
+                                <a
+                                  className="block text-teal-700 underline"
+                                  href={`https://www.google.com/maps?q=${log.punchOutLat},${log.punchOutLng}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Out {Number(log.punchOutLat).toFixed(4)}, {Number(log.punchOutLng).toFixed(4)}
+                                </a>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
                           )}
                         </td>
                         <td className="px-4 py-3">

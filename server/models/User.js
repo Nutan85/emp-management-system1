@@ -8,6 +8,10 @@ const userSchema = new mongoose.Schema(
     email: { type: String, lowercase: true, trim: true },
     password: { type: String },
     mustChangePassword: { type: Boolean, default: false },
+    // Password-reset OTP (hashed, short-lived).
+    otpHash: { type: String, default: '', select: false },
+    otpExpires: { type: Date, default: null },
+    otpAttempts: { type: Number, default: 0 },
     role: { type: String, enum: ['employee', 'manager', 'admin'], default: 'employee' },
     managerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     designation: { type: String, default: 'SERVICE ENGINEER', trim: true },

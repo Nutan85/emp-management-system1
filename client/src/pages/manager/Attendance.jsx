@@ -4,12 +4,12 @@ import { Alert, Avatar, Badge, Modal, PageHeader, Spinner, btnGhost, inputClass 
 import { currentMonthInput, prettyDate, todayInput } from '../../lib/format';
 
 const STATS = [
-  ['total', 'Total', 'All'],
-  ['present', 'Present', 'Present'],
-  ['absent', 'Absent', 'Absent'],
-  ['halfDay', 'Half Day', 'Half Day'],
-  ['late', 'Late Commers', 'Late Commers'],
-  ['onLeave', 'On Leave', 'On Leave'],
+  ['total', 'Staff Count', 'All'],
+  ['present', 'In Today', 'Present'],
+  ['absent', 'Not In', 'Absent'],
+  ['halfDay', 'Half Shift', 'Half Day'],
+  ['late', 'Late In', 'Late Commers'],
+  ['onLeave', 'Approved Leave', 'On Leave'],
 ];
 
 const PERIODS = ['Daily', 'Weekly', 'Monthly'];

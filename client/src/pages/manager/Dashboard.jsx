@@ -8,12 +8,12 @@ import { useAuth } from '../../context/AuthContext';
 import { inr, prettyDate } from '../../lib/format';
 
 const STATS = [
-  ['total', 'Team'],
-  ['present', 'Present'],
-  ['absent', 'Absent'],
-  ['halfDay', 'Half Day'],
-  ['late', 'Late Commers'],
-  ['onLeave', 'On Leave'],
+  ['total', 'Staff Count'],
+  ['present', 'In Today'],
+  ['absent', 'Not In'],
+  ['halfDay', 'Half Shift'],
+  ['late', 'Late In'],
+  ['onLeave', 'Approved Leave'],
 ];
 
 export default function ManagerDashboard() {

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowUpRight, CalendarCheck, ClipboardList, FileText, ListTodo, Receipt, Wallet } from 'lucide-react';
 import { api } from '../../api';
 import { Badge, Spinner } from '../../components/ui';
+import WebcamPunch from '../../components/WebcamPunch';
 import { useAuth } from '../../context/AuthContext';
 import { inr, prettyDate, todayInput } from '../../lib/format';
 
@@ -15,6 +16,7 @@ export default function EmployeeHome() {
   const [dailyWork, setDailyWork] = useState(null);
   const [advances, setAdvances] = useState([]);
   const [error, setError] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     Promise.all([
@@ -30,7 +32,7 @@ export default function EmployeeHome() {
         setAdvances(advanceData.advances || []);
       })
       .catch((err) => setError(err.message));
-  }, []);
+  }, [refreshKey]);
 
   const pendingTasks = useMemo(
     () =>
@@ -136,6 +138,8 @@ export default function EmployeeHome() {
             {todayWork ? 'Update daily work' : 'Submit daily work'} <ArrowUpRight size={14} className="transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
           </span>
         </Link>
+
+        <WebcamPunch onPunched={() => setRefreshKey((key) => key + 1)} />
       </div>
 
       <div className="mt-4 grid auto-rows-fr gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">

@@ -58,12 +58,12 @@ export default function AdminDashboard() {
 
       <div className="mt-4 grid gap-4 sm:grid-cols-3 xl:grid-cols-6">
         {[
-          ['Total', attendance.total],
-          ['Present', attendance.present],
-          ['Absent', attendance.absent],
-          ['Half Day', attendance.halfDay],
-          ['Late Commers', attendance.late],
-          ['On Leave', attendance.onLeave],
+          ['Staff Count', attendance.total],
+          ['In Today', attendance.present],
+          ['Not In', attendance.absent],
+          ['Half Shift', attendance.halfDay],
+          ['Late In', attendance.late],
+          ['Approved Leave', attendance.onLeave],
         ].map(([label, value]) => (
           <Link
             key={label}

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import Branch, { DEFAULT_BRANCHES } from '../models/Branch.js';
 import CompanySettings from '../models/CompanySettings.js';
 import Master from '../models/Master.js';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { requireAuth, requireAdmin, requireManagerOrAdmin } from '../middleware/auth.js';
 import { getPermissions, invalidatePermissionsCache, sanitizePermissionsMatrix } from '../utils/permissions.js';
 
 const router = Router();
@@ -117,7 +117,7 @@ router.get('/branches', async (_req, res, next) => {
   }
 });
 
-router.post('/branches', requireAdmin, async (req, res, next) => {
+router.post('/branches', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const name = String(req.body.name || '').trim();
     if (!name) return res.status(400).json({ message: 'Branch name is required' });
@@ -222,7 +222,7 @@ router.get('/departments', async (_req, res, next) => {
   }
 });
 
-router.post('/departments', requireAdmin, async (req, res, next) => {
+router.post('/departments', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const name = String(req.body.name || '').trim();
     if (!name) return res.status(400).json({ message: 'Department name is required' });

@@ -9,7 +9,8 @@ import {
   afterShiftMinutesOn,
   eachDay,
   formatDuration,
-  formatTime,
+  formatTimeIST,
+  istToday,
   isLatePunch,
   lateMinutesOn,
   latePenaltyDays,
@@ -25,6 +26,45 @@ import { requireModule } from '../utils/permissions.js';
 const router = Router();
 router.use(requireAuth);
 router.use(requireModule('attendance'));
+
+// Firoz Ahmad (Workshop Incharge, employee code 10007) only oversees field
+// staff — his attendance view is limited to Helper / Labour / Welder records.
+const SCOPED_ATTENDANCE_DESIGNATIONS = ['Helper', 'Labour', 'Labor', 'Welder'];
+
+function isScopedSupervisor(user) {
+  return (
+    String(user?.employeeId || '') === '10007' ||
+    /firoz\s*ahmad/i.test(String(user?.name || ''))
+  );
+}
+
+function attendanceScope(user, managerId) {
+  const scope = employeeScope(user, managerId);
+  if (!isScopedSupervisor(user)) return scope;
+  return {
+    ...scope,
+    $or: [
+      { designation: { $in: SCOPED_ATTENDANCE_DESIGNATIONS } },
+      { _id: user.id },
+    ],
+  };
+}
+
+function canManageAttendance(user, employee) {
+  if (managesEmployee(user, employee)) return true;
+  if (!isScopedSupervisor(user) || !employee) return false;
+  if (String(employee._id) === String(user.id)) return true;
+  return SCOPED_ATTENDANCE_DESIGNATIONS.includes(employee.designation);
+}
+
+function punchCoords(body, prefix) {
+  const lat = Number(body?.[`${prefix}Lat`] ?? body?.latitude);
+  const lng = Number(body?.[`${prefix}Lng`] ?? body?.longitude);
+  return {
+    [`${prefix}Lat`]: Number.isFinite(lat) ? lat : undefined,
+    [`${prefix}Lng`]: Number.isFinite(lng) ? lng : undefined,
+  };
+}
 
 function summarizeRows(rows) {
   const lateCount = rows.filter(
@@ -46,7 +86,7 @@ async function rollCall(dateStr, user, managerId) {
   const day = parseDateInput(dateStr);
   const next = new Date(day);
   next.setDate(next.getDate() + 1);
-  const employees = await User.find({ ...employeeScope(user, managerId), status: 'Active' }).sort({ name: 1 });
+  const employees = await User.find({ ...attendanceScope(user, managerId), status: 'Active' }).sort({ name: 1 });
   const logs = await Attendance.find({
     employeeId: { $in: employees.map((employee) => employee._id) },
     date: { $gte: day, $lt: next },
@@ -85,7 +125,7 @@ async function rollRange(fromStr, toStr, user, managerId) {
   const last = days[0];
   const next = new Date(last);
   next.setDate(next.getDate() + 1);
-  const employees = await User.find({ ...employeeScope(user, managerId), status: 'Active' }).sort({ name: 1 });
+  const employees = await User.find({ ...attendanceScope(user, managerId), status: 'Active' }).sort({ name: 1 });
   const employeeIds = employees.map((employee) => employee._id);
   const logs = await Attendance.find({
     employeeId: { $in: employeeIds },
@@ -145,7 +185,7 @@ router.get('/me', async (req, res, next) => {
       filter.date = { $gte: new Date(year, month - 1, 1), $lt: new Date(year, month, 1) };
     }
     const logs = await Attendance.find(filter).sort({ date: -1 }).limit(req.query.month ? 32 : 90).lean();
-    const todayRecord = await Attendance.findOne({ employeeId: req.user.id, date: startOfDay() }).lean();
+    const todayRecord = await Attendance.findOne({ employeeId: req.user.id, date: istToday() }).lean();
     const monthKey = /^\d{4}-\d{2}$/.test(req.query.month || '')
       ? req.query.month
       : `${startOfDay().getFullYear()}-${String(startOfDay().getMonth() + 1).padStart(2, '0')}`;
@@ -190,7 +230,7 @@ router.get('/logs/:employeeId', requireManagerOrAdmin, async (req, res, next) =>
   try {
     const employee = await User.findById(req.params.employeeId);
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    if (!managesEmployee(req.user, employee)) {
+    if (!canManageAttendance(req.user, employee)) {
       return res.status(403).json({ message: 'This employee is not in your team' });
     }
     const logs = await Attendance.find({ employeeId: employee._id }).sort({ date: -1 }).limit(60);
@@ -209,9 +249,9 @@ router.post('/punch', upload.single('snapshot'), async (req, res, next) => {
       return res.status(400).json({ message: 'Snapshot must be an image' });
     }
 
-    const day = startOfDay();
+    const day = istToday();
     const capturedAt = new Date();
-    const stamp = formatTime(capturedAt);
+    const stamp = formatTimeIST(capturedAt);
     const snapshotUrl = `/api/media/${await saveUpload(req.file, req.user.id)}`;
     const location = String(req.body.location || '').trim().slice(0, 180) || 'Location unavailable';
     const employee = await User.findById(req.user.id).select('managerId');
@@ -231,6 +271,7 @@ router.post('/punch', upload.single('snapshot'), async (req, res, next) => {
       record.punchInTime = stamp;
       record.punchInAt = capturedAt;
       record.punchInLocation = location;
+      Object.assign(record, punchCoords(req.body, 'punchIn'));
       record.snapshotUrl = snapshotUrl;
       record.isLate = isLate;
       record.lateMinutes = lateMinutes;
@@ -264,6 +305,7 @@ router.post('/punch', upload.single('snapshot'), async (req, res, next) => {
     record.punchOutTime = stamp;
     record.punchOutAt = capturedAt;
     record.punchOutLocation = location;
+    Object.assign(record, punchCoords(req.body, 'punchOut'));
     record.punchOutSnapshotUrl = snapshotUrl;
     record.totalHours = totalHours;
     record.breakHours = minutes >= 300 ? '00h 30m' : '00h 00m';
@@ -289,7 +331,7 @@ router.put('/log', requireManagerOrAdmin, async (req, res, next) => {
     if (!employee || employee.role !== 'employee') {
       return res.status(404).json({ message: 'Employee not found' });
     }
-    if (!managesEmployee(req.user, employee)) {
+    if (!canManageAttendance(req.user, employee)) {
       return res.status(403).json({ message: 'This employee is not in your team' });
     }
     const day = parseDateInput(req.body.date);
@@ -332,7 +374,7 @@ router.post('/remark', requireManagerOrAdmin, async (req, res, next) => {
     const day = parseDateInput(req.body.date);
     const employee = await User.findById(req.body.employeeId);
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
-    if (!managesEmployee(req.user, employee)) {
+    if (!canManageAttendance(req.user, employee)) {
       return res.status(403).json({ message: 'This employee is not in your team' });
     }
     const author = await User.findById(req.user.id);
@@ -358,7 +400,7 @@ router.post('/remark', requireManagerOrAdmin, async (req, res, next) => {
 router.post('/mark-all', requireManagerOrAdmin, async (req, res, next) => {
   try {
     const day = parseDateInput(req.body.date);
-    const employees = await User.find({ ...employeeScope(req.user, req.body.managerId), status: 'Active' });
+    const employees = await User.find({ ...attendanceScope(req.user, req.body.managerId), status: 'Active' });
     for (const employee of employees) {
       const existing = await Attendance.findOne({ employeeId: employee._id, date: day });
       if (existing?.status === 'On Leave') continue;

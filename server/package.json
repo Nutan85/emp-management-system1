@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "nodemon --ignore uploads --ignore node_modules server.js",
     "start": "node server.js",
-    "reset:demo": "node scripts/resetToRealEmployees.js"
+    "reset:demo": "node scripts/resetToRealEmployees.js",
+    "seed:test": "node scripts/seedTestData.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

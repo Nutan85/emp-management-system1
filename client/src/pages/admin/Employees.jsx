@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { Alert, Avatar, Badge, Field, Modal, PageHeader, Spinner, btnDanger, btnGhost, btnPrimary, inputClass } from '../../components/ui';
 import { inr } from '../../lib/format';
 import { DESIGNATIONS } from '../../lib/designations';
+import { useAuth } from '../../context/AuthContext';
 
 const EMPTY = {
   name: '',
@@ -59,6 +60,8 @@ const SHEET_FIELDS = [
 
 export default function AdminEmployees() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canQuickAdd = user?.role === 'admin' || user?.role === 'manager';
   const [params] = useSearchParams();
   const [search, setSearch] = useState(params.get('q') || '');
   const [view, setView] = useState('grid');
@@ -103,6 +106,30 @@ export default function AdminEmployees() {
       branch: name,
       location: branch?.address || prev.location,
     }));
+  }
+
+  async function quickAddBranch() {
+    const name = window.prompt('New branch name:');
+    if (!name?.trim()) return;
+    try {
+      const { branch } = await api('/settings/branches', { method: 'POST', body: { name: name.trim() } });
+      setBranches((prev) => [...prev, branch]);
+      onBranchChange(branch.name);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function quickAddDepartment() {
+    const name = window.prompt('New department name:');
+    if (!name?.trim()) return;
+    try {
+      const { department } = await api('/settings/departments', { method: 'POST', body: { name: name.trim() } });
+      setDepartments((prev) => [...prev, department.name]);
+      setForm((prev) => ({ ...prev, department: department.name }));
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   function edit(employee) {
@@ -425,9 +452,10 @@ export default function AdminEmployees() {
               <select
                 className={inputClass}
                 value={form.branch}
-                onChange={(event) => onBranchChange(event.target.value)}
+                onChange={(event) => (event.target.value === '__add__' ? quickAddBranch() : onBranchChange(event.target.value))}
               >
                 <option value="">Select branch…</option>
+                {canQuickAdd && <option value="__add__">+ Add new branch…</option>}
                 {[
                   ...branches.map((branch) => branch.name),
                   ...(form.branch && !branches.some((branch) => branch.name === form.branch) ? [form.branch] : []),
@@ -451,9 +479,10 @@ export default function AdminEmployees() {
               <select
                 className={inputClass}
                 value={form.department}
-                onChange={(event) => setForm({ ...form, department: event.target.value })}
+                onChange={(event) => (event.target.value === '__add__' ? quickAddDepartment() : setForm({ ...form, department: event.target.value }))}
               >
                 <option value="">Select department…</option>
+                {canQuickAdd && <option value="__add__">+ Add new department…</option>}
                 {[
                   ...departments,
                   ...(form.department && !departments.includes(form.department) ? [form.department] : []),

@@ -25,6 +25,39 @@ export function formatTime(value = new Date()) {
   return `${String(hours).padStart(2, '0')}:${minutes} ${suffix}`;
 }
 
+// Punch times must reflect Asia/Kolkata regardless of the server's timezone
+// (Vercel functions run in UTC).
+const IST_FORMAT = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+export function istParts(value = new Date()) {
+  const parts = {};
+  for (const part of IST_FORMAT.formatToParts(value)) parts[part.type] = part.value;
+  return parts;
+}
+
+// A Date whose local y/m/d equal today's date in Asia/Kolkata, so all the
+// existing day-based helpers keep working on IST calendar days.
+export function istToday(value = new Date()) {
+  const parts = istParts(value);
+  return new Date(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+}
+
+export function formatTimeIST(value = new Date()) {
+  const parts = istParts(value);
+  const hours = Number(parts.hour);
+  const suffix = hours >= 12 ? 'PM' : 'AM';
+  const display = hours % 12 || 12;
+  return `${String(display).padStart(2, '0')}:${parts.minute} ${suffix}`;
+}
+
 export function parseTimeOnDate(day, timeStr) {
   if (!timeStr) return null;
   const match = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
