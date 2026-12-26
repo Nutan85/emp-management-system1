@@ -268,4 +268,47 @@ router.delete('/departments/:id', requireAdmin, async (req, res, next) => {
   }
 });
 
+// ---- Quick-add dropdown options (designation / salary-template / biometric-device) ----
+// Persisted as Master records so every dropdown stays in sync. Admin & manager only.
+const DROPDOWN_OPTION_TYPES = {
+  designation: 'designation',
+  'salary-template': 'salary-template',
+  'biometric-device': 'biometric-device',
+};
+
+function dropdownOptionType(kind) {
+  return DROPDOWN_OPTION_TYPES[String(kind || '')];
+}
+
+router.get('/dropdown-options', async (req, res, next) => {
+  try {
+    const type = dropdownOptionType(req.query.kind);
+    if (!type) return res.status(400).json({ message: 'Unknown option kind' });
+    const records = await Master.find({ type, isActive: { $ne: false } }).sort({ name: 1 }).select('name code').lean();
+    res.json({ options: records.map((record) => record.name) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/dropdown-options', requireManagerOrAdmin, async (req, res, next) => {
+  try {
+    const type = dropdownOptionType(req.body.kind);
+    if (!type) return res.status(400).json({ message: 'Unknown option kind' });
+    const name = String(req.body.name || '').trim();
+    if (!name) return res.status(400).json({ message: 'Name is required' });
+    const existing = await Master.findOne({ type, name: { $regex: `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } });
+    if (existing) return res.json({ option: existing.name, existing: true });
+    const record = await Master.create({
+      type,
+      name,
+      code: type === 'biometric-device' ? name : '',
+      isActive: true,
+    });
+    res.status(201).json({ option: record.name });
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;

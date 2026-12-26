@@ -10,6 +10,7 @@ export const MASTER_TYPES = [
   'exception-day',
   'salary-template',
   'leave-template',
+  'designation',
   'job-work-item',
   'project',
   'super-groups',

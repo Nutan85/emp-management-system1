@@ -11,7 +11,7 @@ const EMPTY = {
   name: '',
   employeeCode: '',
   email: '',
-  password: '',
+  password: 'Employee@123',
   role: '',
   managerId: '',
   designation: '',
@@ -75,9 +75,18 @@ export default function AdminEmployees() {
   const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
   const [confirm, setConfirm] = useState(null);
-  const [quickAdd, setQuickAdd] = useState(null); // { kind: 'branch' | 'department' }
+  const [quickAdd, setQuickAdd] = useState(null); // { kind: 'designation' | 'salary-template' | 'biometric-device' }
   const [quickAddName, setQuickAddName] = useState('');
   const [quickAddBusy, setQuickAddBusy] = useState(false);
+  const [extraDesignations, setExtraDesignations] = useState([]);
+  const [extraTemplates, setExtraTemplates] = useState([]);
+  const [extraDevices, setExtraDevices] = useState([]);
+
+  const QUICK_ADD_LABELS = {
+    designation: { title: 'Add new designation', placeholder: 'e.g. QA Inspector', field: 'designation' },
+    'salary-template': { title: 'Add new salary template', placeholder: 'e.g. Field Staff CTC', field: 'salaryTemplate' },
+    'biometric-device': { title: 'Add new biometric device', placeholder: 'e.g. ZK Device 02', field: 'biometricDevice' },
+  };
 
   async function load(query = search, nextScope = scope) {
     try {
@@ -100,6 +109,16 @@ export default function AdminEmployees() {
     api('/settings/departments')
       .then((data) => setDepartments((data.departments || []).filter((department) => department.isActive !== false).map((department) => department.name)))
       .catch(() => {});
+    for (const kind of ['designation', 'salary-template', 'biometric-device']) {
+      api(`/settings/dropdown-options?kind=${kind}`)
+        .then((data) => {
+          const options = data.options || [];
+          if (kind === 'designation') setExtraDesignations(options);
+          if (kind === 'salary-template') setExtraTemplates(options);
+          if (kind === 'biometric-device') setExtraDevices(options);
+        })
+        .catch(() => {});
+    }
   }, [params]);
 
   function onBranchChange(name) {
@@ -118,15 +137,14 @@ export default function AdminEmployees() {
     setQuickAddBusy(true);
     setError('');
     try {
-      if (quickAdd.kind === 'branch') {
-        const { branch } = await api('/settings/branches', { method: 'POST', body: { name } });
-        setBranches((prev) => [...prev, branch]);
-        onBranchChange(branch.name);
-      } else {
-        const { department } = await api('/settings/departments', { method: 'POST', body: { name } });
-        setDepartments((prev) => [...prev, department.name]);
-        setForm((prev) => ({ ...prev, department: department.name }));
-      }
+      const { option } = await api('/settings/dropdown-options', {
+        method: 'POST',
+        body: { kind: quickAdd.kind, name },
+      });
+      const meta = QUICK_ADD_LABELS[quickAdd.kind];
+      const setter = { designation: setExtraDesignations, 'salary-template': setExtraTemplates, 'biometric-device': setExtraDevices }[quickAdd.kind];
+      setter((prev) => (prev.includes(option) ? prev : [...prev, option]));
+      setForm((prev) => ({ ...prev, [meta.field]: option }));
       setQuickAdd(null);
       setQuickAddName('');
     } catch (err) {
@@ -417,22 +435,35 @@ export default function AdminEmployees() {
               <input
                 className={inputClass}
                 value={form.password}
-                placeholder={form._id ? 'Leave blank to keep' : 'Employee@123'}
+                placeholder={form._id ? 'Leave blank to keep' : 'Pre-filled default'}
                 onChange={(event) => setForm({ ...form, password: event.target.value })}
               />
               <ErrorText message={errors.password} />
             </Field>
             <Field label="Phone"><input className={inputClass} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /><ErrorText message={errors.phone} /></Field>
             <Field label="Designation">
-              <select className={inputClass} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })}>
-                <option value="">Select…</option>
-                {[
-                  ...DESIGNATIONS,
-                  ...(form.designation && !DESIGNATIONS.includes(form.designation) ? [form.designation] : []),
-                ].map((item) => (
-                  <option key={item} value={item}>{item}</option>
-                ))}
-              </select>
+              <div className="flex gap-1.5">
+                <select className={`${inputClass} flex-1`} value={form.designation} onChange={(event) => setForm({ ...form, designation: event.target.value })}>
+                  <option value="">Select…</option>
+                  {[
+                    ...DESIGNATIONS,
+                    ...extraDesignations,
+                    ...(form.designation && !DESIGNATIONS.includes(form.designation) && !extraDesignations.includes(form.designation) ? [form.designation] : []),
+                  ].map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+                {canQuickAdd && (
+                  <button
+                    type="button"
+                    className={`${btnGhost} shrink-0 px-2.5`}
+                    title="Add new designation"
+                    onClick={() => { setQuickAdd({ kind: 'designation' }); setQuickAddName(''); }}
+                  >
+                    + Add
+                  </button>
+                )}
+              </div>
               <ErrorText message={errors.designation} />
             </Field>
             <Field label="Role">
@@ -467,31 +498,19 @@ export default function AdminEmployees() {
               </select>
             </Field>
             <Field label="Branch">
-              <div className="flex gap-1.5">
-                <select
-                  className={`${inputClass} flex-1`}
-                  value={form.branch}
-                  onChange={(event) => onBranchChange(event.target.value)}
-                >
-                  <option value="">Select branch…</option>
-                  {[
-                    ...branches.map((branch) => branch.name),
-                    ...(form.branch && !branches.some((branch) => branch.name === form.branch) ? [form.branch] : []),
-                  ].map((name) => (
-                    <option key={name} value={name}>{name}</option>
-                  ))}
-                </select>
-                {canQuickAdd && (
-                  <button
-                    type="button"
-                    className={`${btnGhost} shrink-0 px-2.5`}
-                    title="Add new branch"
-                    onClick={() => { setQuickAdd({ kind: 'branch' }); setQuickAddName(''); }}
-                  >
-                    + Add
-                  </button>
-                )}
-              </div>
+              <select
+                className={inputClass}
+                value={form.branch}
+                onChange={(event) => onBranchChange(event.target.value)}
+              >
+                <option value="">Select branch…</option>
+                {[
+                  ...branches.map((branch) => branch.name),
+                  ...(form.branch && !branches.some((branch) => branch.name === form.branch) ? [form.branch] : []),
+                ].map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
               <p className="mt-1 text-[11px] text-slate-400">Manage branches in Settings.</p>
               <ErrorText message={errors.branch} />
             </Field>
@@ -505,42 +524,54 @@ export default function AdminEmployees() {
               <ErrorText message={errors.location} />
             </Field>
             <Field label="Department">
+              <select
+                className={inputClass}
+                value={form.department}
+                onChange={(event) => setForm({ ...form, department: event.target.value })}
+              >
+                <option value="">Select department…</option>
+                {[
+                  ...departments,
+                  ...(form.department && !departments.includes(form.department) ? [form.department] : []),
+                ].map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-400">Manage departments in Settings.</p>
+              <ErrorText message={errors.department} />
+            </Field>
+            <Field label="Salary template">
               <div className="flex gap-1.5">
-                <select
-                  className={`${inputClass} flex-1`}
-                  value={form.department}
-                  onChange={(event) => setForm({ ...form, department: event.target.value })}
-                >
-                  <option value="">Select department…</option>
-                  {[
-                    ...departments,
-                    ...(form.department && !departments.includes(form.department) ? [form.department] : []),
-                  ].map((name) => (
-                    <option key={name} value={name}>{name}</option>
-                  ))}
-                </select>
+                <input className={`${inputClass} flex-1`} value={form.salaryTemplate} list="templates" onChange={(event) => setForm({ ...form, salaryTemplate: event.target.value })} />
                 {canQuickAdd && (
                   <button
                     type="button"
                     className={`${btnGhost} shrink-0 px-2.5`}
-                    title="Add new department"
-                    onClick={() => { setQuickAdd({ kind: 'department' }); setQuickAddName(''); }}
+                    title="Add new salary template"
+                    onClick={() => { setQuickAdd({ kind: 'salary-template' }); setQuickAddName(''); }}
                   >
                     + Add
                   </button>
                 )}
               </div>
-              <p className="mt-1 text-[11px] text-slate-400">Manage departments in Settings.</p>
-              <ErrorText message={errors.department} />
-            </Field>
-            <Field label="Salary template">
-              <input className={inputClass} value={form.salaryTemplate} list="templates" onChange={(event) => setForm({ ...form, salaryTemplate: event.target.value })} />
-              <datalist id="templates">{filters?.templates?.map((item) => <option key={item} value={item} />)}</datalist>
+              <datalist id="templates">{[...(filters?.templates || []), ...extraTemplates].map((item) => <option key={item} value={item} />)}</datalist>
               <ErrorText message={errors.salaryTemplate} />
             </Field>
             <Field label="Biometric device">
-              <input className={inputClass} value={form.biometricDevice} list="devices" onChange={(event) => setForm({ ...form, biometricDevice: event.target.value })} />
-              <datalist id="devices">{filters?.devices?.map((item) => <option key={item} value={item} />)}</datalist>
+              <div className="flex gap-1.5">
+                <input className={`${inputClass} flex-1`} value={form.biometricDevice} list="devices" onChange={(event) => setForm({ ...form, biometricDevice: event.target.value })} />
+                {canQuickAdd && (
+                  <button
+                    type="button"
+                    className={`${btnGhost} shrink-0 px-2.5`}
+                    title="Add new biometric device"
+                    onClick={() => { setQuickAdd({ kind: 'biometric-device' }); setQuickAddName(''); }}
+                  >
+                    + Add
+                  </button>
+                )}
+              </div>
+              <datalist id="devices">{[...(filters?.devices || []), ...extraDevices].map((item) => <option key={item} value={item} />)}</datalist>
             </Field>
             <Field label="Payable salary"><input className={inputClass} type="number" min="0" value={form.salary} onChange={(event) => setForm({ ...form, salary: event.target.value })} /><ErrorText message={errors.salary} /></Field>
             <Field label="Old balance"><input className={inputClass} type="number" value={form.oldBalance} onChange={(event) => setForm({ ...form, oldBalance: event.target.value })} /><ErrorText message={errors.oldBalance} /></Field>
@@ -562,19 +593,19 @@ export default function AdminEmployees() {
 
       {quickAdd && (
         <Modal
-          title={quickAdd.kind === 'branch' ? 'Add new branch' : 'Add new department'}
+          title={QUICK_ADD_LABELS[quickAdd.kind]?.title || 'Add new option'}
           onClose={() => setQuickAdd(null)}
         >
           <form onSubmit={saveQuickAdd} className="space-y-4">
             <label className="block">
               <span className={labelClass}>
-                {quickAdd.kind === 'branch' ? 'Branch name' : 'Department name'}
+                {QUICK_ADD_LABELS[quickAdd.kind]?.title || 'Name'}
               </span>
               <input
                 className={inputClass}
                 value={quickAddName}
                 onChange={(event) => setQuickAddName(event.target.value)}
-                placeholder={quickAdd.kind === 'branch' ? 'e.g. Katraj Branch' : 'e.g. Production'}
+                placeholder={QUICK_ADD_LABELS[quickAdd.kind]?.placeholder || 'e.g. New option'}
                 autoFocus
                 required
               />
