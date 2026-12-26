@@ -272,6 +272,7 @@ router.delete('/departments/:id', requireAdmin, async (req, res, next) => {
 // Persisted as Master records so every dropdown stays in sync. Admin & manager only.
 const DROPDOWN_OPTION_TYPES = {
   designation: 'designation',
+  role: 'role',
   'salary-template': 'salary-template',
   'biometric-device': 'biometric-device',
 };

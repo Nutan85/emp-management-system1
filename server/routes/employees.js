@@ -226,12 +226,23 @@ router.post('/', requireAdmin, async (req, res, next) => {
     const name = String(req.body.name || '').trim();
     const email = String(req.body.email || '').toLowerCase().trim();
     const password = String(req.body.password || '');
-    const pseudoRole = ['helper', 'welder'].includes(String(req.body.role || '').toLowerCase());
+    const roleValue = String(req.body.role || '').trim();
+    const isSystemRole = STAFF_ROLES.includes(roleValue);
+    // Helper/Welder and any admin-added custom role are pseudo-roles: the
+    // account is stored as 'employee' and the label falls back to designation.
+    const pseudoRole = Boolean(roleValue) && !isSystemRole;
     const designation =
       String(req.body.designation || '').trim() ||
-      (pseudoRole ? (String(req.body.role).toLowerCase() === 'helper' ? 'Helper' : 'Welder') : '');
-    const fieldWorker = pseudoRole || FIELD_WORKER_DESIGNATION.test(designation);
-    const role = STAFF_ROLES.includes(req.body.role) ? req.body.role : 'employee';
+      (pseudoRole
+        ? (roleValue.toLowerCase() === 'helper'
+            ? 'Helper'
+            : roleValue.toLowerCase() === 'welder'
+              ? 'Welder'
+              : roleValue)
+        : '');
+    const fieldWorker =
+      ['helper', 'welder'].includes(roleValue.toLowerCase()) || FIELD_WORKER_DESIGNATION.test(designation);
+    const role = isSystemRole ? roleValue : 'employee';
     const phone = digitsOnly(req.body.phone);
     if (!phone) return res.status(400).json({ message: 'Phone number is required' });
     if (fieldWorker && !name) return res.status(400).json({ message: 'Name is required' });

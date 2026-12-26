@@ -79,12 +79,12 @@ export default function AdminEmployees() {
   const [quickAddName, setQuickAddName] = useState('');
   const [quickAddBusy, setQuickAddBusy] = useState(false);
   const [extraDesignations, setExtraDesignations] = useState([]);
-  const [extraTemplates, setExtraTemplates] = useState([]);
+  const [extraRoles, setExtraRoles] = useState([]);
   const [extraDevices, setExtraDevices] = useState([]);
 
   const QUICK_ADD_LABELS = {
     designation: { title: 'Add new designation', placeholder: 'e.g. QA Inspector', field: 'designation' },
-    'salary-template': { title: 'Add new salary template', placeholder: 'e.g. Field Staff CTC', field: 'salaryTemplate' },
+    role: { title: 'Add new role', placeholder: 'e.g. Store Keeper', field: 'role' },
     'biometric-device': { title: 'Add new biometric device', placeholder: 'e.g. ZK Device 02', field: 'biometricDevice' },
   };
 
@@ -109,12 +109,12 @@ export default function AdminEmployees() {
     api('/settings/departments')
       .then((data) => setDepartments((data.departments || []).filter((department) => department.isActive !== false).map((department) => department.name)))
       .catch(() => {});
-    for (const kind of ['designation', 'salary-template', 'biometric-device']) {
+    for (const kind of ['designation', 'role', 'biometric-device']) {
       api(`/settings/dropdown-options?kind=${kind}`)
         .then((data) => {
           const options = data.options || [];
           if (kind === 'designation') setExtraDesignations(options);
-          if (kind === 'salary-template') setExtraTemplates(options);
+          if (kind === 'role') setExtraRoles(options);
           if (kind === 'biometric-device') setExtraDevices(options);
         })
         .catch(() => {});
@@ -142,7 +142,7 @@ export default function AdminEmployees() {
         body: { kind: quickAdd.kind, name },
       });
       const meta = QUICK_ADD_LABELS[quickAdd.kind];
-      const setter = { designation: setExtraDesignations, 'salary-template': setExtraTemplates, 'biometric-device': setExtraDevices }[quickAdd.kind];
+      const setter = { designation: setExtraDesignations, role: setExtraRoles, 'biometric-device': setExtraDevices }[quickAdd.kind];
       setter((prev) => (prev.includes(option) ? prev : [...prev, option]));
       setForm((prev) => ({ ...prev, [meta.field]: option }));
       setQuickAdd(null);
@@ -467,14 +467,32 @@ export default function AdminEmployees() {
               <ErrorText message={errors.designation} />
             </Field>
             <Field label="Role">
-              <select className={inputClass} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
-                <option value="">Select…</option>
-                <option value="employee">Employee</option>
-                <option value="helper">Helper</option>
-                <option value="welder">Welder</option>
-                <option value="manager">Manager</option>
-                <option value="admin">Admin</option>
-              </select>
+              <div className="flex gap-1.5">
+                <select className={`${inputClass} flex-1`} value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
+                  <option value="">Select…</option>
+                  {[
+                    'employee',
+                    'helper',
+                    'welder',
+                    'manager',
+                    'admin',
+                    ...extraRoles,
+                    ...(form.role && !['employee', 'helper', 'welder', 'manager', 'admin'].includes(form.role) && !extraRoles.includes(form.role) ? [form.role] : []),
+                  ].map((item) => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+                {canQuickAdd && (
+                  <button
+                    type="button"
+                    className={`${btnGhost} shrink-0 px-2.5`}
+                    title="Add new role"
+                    onClick={() => { setQuickAdd({ kind: 'role' }); setQuickAddName(''); }}
+                  >
+                    + Add
+                  </button>
+                )}
+              </div>
             </Field>
             <Field label="Reporting manager">
               <select
@@ -541,20 +559,8 @@ export default function AdminEmployees() {
               <ErrorText message={errors.department} />
             </Field>
             <Field label="Salary template">
-              <div className="flex gap-1.5">
-                <input className={`${inputClass} flex-1`} value={form.salaryTemplate} list="templates" onChange={(event) => setForm({ ...form, salaryTemplate: event.target.value })} />
-                {canQuickAdd && (
-                  <button
-                    type="button"
-                    className={`${btnGhost} shrink-0 px-2.5`}
-                    title="Add new salary template"
-                    onClick={() => { setQuickAdd({ kind: 'salary-template' }); setQuickAddName(''); }}
-                  >
-                    + Add
-                  </button>
-                )}
-              </div>
-              <datalist id="templates">{[...(filters?.templates || []), ...extraTemplates].map((item) => <option key={item} value={item} />)}</datalist>
+              <input className={inputClass} value={form.salaryTemplate} list="templates" onChange={(event) => setForm({ ...form, salaryTemplate: event.target.value })} />
+              <datalist id="templates">{filters?.templates?.map((item) => <option key={item} value={item} />)}</datalist>
               <ErrorText message={errors.salaryTemplate} />
             </Field>
             <Field label="Biometric device">

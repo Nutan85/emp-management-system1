@@ -11,6 +11,7 @@ export const MASTER_TYPES = [
   'salary-template',
   'leave-template',
   'designation',
+  'role',
   'job-work-item',
   'project',
   'super-groups',
