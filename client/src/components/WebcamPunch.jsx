@@ -6,17 +6,38 @@ import { prettyDate } from '../lib/format';
 
 function readLocation() {
   return new Promise((resolve) => {
-    if (!navigator.geolocation) return resolve(null);
+    if (!navigator.geolocation) return resolve({ denied: true });
     navigator.geolocation.getCurrentPosition(
       (position) => resolve({
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy,
         label: `${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`,
       }),
-      () => resolve(null),
+      (err) => resolve({ denied: err?.code === err?.PERMISSION_DENIED }),
       { timeout: 6000 },
     );
   });
+}
+
+function GeoRow({ label, lat, lng, accuracy, capturedAt }) {
+  if (lat == null) return null;
+  return (
+    <p className="inline-flex flex-wrap items-center gap-x-1.5 text-slate-500">
+      <MapPin size={11} className="text-teal-700" />
+      <span className="font-semibold text-slate-600">{label}</span>
+      <a
+        className="text-teal-700 underline"
+        href={`https://www.google.com/maps?q=${lat},${lng}`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        Lat: {Number(lat).toFixed(5)}, Lng: {Number(lng).toFixed(5)}
+      </a>
+      {accuracy != null && <span>±{Math.round(accuracy)}m</span>}
+      {capturedAt && <span>at {new Date(capturedAt).toLocaleTimeString('en-IN')}</span>}
+    </p>
+  );
 }
 
 // Compact webcam check-in card shared by dashboards. Uses the same
@@ -27,6 +48,7 @@ export default function WebcamPunch({ onPunched }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
   const [cameraOn, setCameraOn] = useState(false);
+  const [geoNote, setGeoNote] = useState('');
   const [clock, setClock] = useState(new Date());
   const [overtimeReason, setOvertimeReason] = useState('');
   const videoRef = useRef(null);
@@ -104,13 +126,18 @@ export default function WebcamPunch({ onPunched }) {
     try {
       const snapshot = await captureSnapshot();
       const geo = await readLocation();
+      setGeoNote(geo?.denied ? 'Location permission denied — punch saved without GPS.' : '');
       const formData = new FormData();
       formData.append('snapshot', snapshot, 'snapshot.jpg');
       formData.append('action', action);
-      formData.append('location', geo?.label || 'Location unavailable');
-      if (geo) {
-        formData.append('latitude', geo.latitude);
-        formData.append('longitude', geo.longitude);
+      formData.append(
+        'location',
+        geo?.label || (geo?.denied ? 'Location permission denied' : 'Location unavailable'),
+      );
+      if (geo && !geo.denied) {
+        formData.append(`${action === 'in' ? 'punchIn' : 'punchOut'}Lat`, geo.latitude);
+        formData.append(`${action === 'in' ? 'punchIn' : 'punchOut'}Lng`, geo.longitude);
+        formData.append(`${action === 'in' ? 'punchIn' : 'punchOut'}Acc`, geo.accuracy);
       }
       if (overtimeReason.trim()) formData.append('overtimeReason', overtimeReason.trim());
       const payload = await api('/attendance/punch', { method: 'POST', formData });
@@ -125,9 +152,10 @@ export default function WebcamPunch({ onPunched }) {
   }
 
   const today = data?.today || null;
+  const punched = Boolean(today?.punchInTime || today?.punchOutTime);
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <section className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex items-center justify-between gap-2">
         <div>
           <p className="text-sm font-semibold text-slate-900">Webcam check-in</p>
@@ -138,8 +166,8 @@ export default function WebcamPunch({ onPunched }) {
         </span>
       </div>
 
-      <div className="relative mt-3 overflow-hidden rounded-xl bg-slate-900">
-        <video ref={videoRef} playsInline muted className="h-36 w-full object-cover" />
+      <div className="relative mt-3 flex-1 overflow-hidden rounded-xl bg-slate-900">
+        <video ref={videoRef} playsInline muted className="h-full min-h-36 w-full object-cover" />
         {!cameraOn && (
           <div className="absolute inset-0 grid place-items-center bg-slate-900/80 text-slate-300">
             <button type="button" className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white" onClick={startCamera}>
@@ -151,6 +179,7 @@ export default function WebcamPunch({ onPunched }) {
 
       {error && <p className="mt-2 text-xs text-rose-600">{error}</p>}
       {message && <p className="mt-2 text-xs font-medium text-emerald-700">{message}</p>}
+      {geoNote && <p className="mt-2 text-xs font-medium text-amber-700">{geoNote}</p>}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {cameraOn ? (
@@ -183,7 +212,7 @@ export default function WebcamPunch({ onPunched }) {
       <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs">
         <div className="flex items-center justify-between">
           <span className="text-slate-500">Status</span>
-          <Badge value={today?.status || 'Not marked'} />
+          <Badge value={punched ? today.status : 'Not punched in'} />
         </div>
         <div className="flex items-center justify-between">
           <span className="text-slate-500">Punch in</span>
@@ -193,9 +222,10 @@ export default function WebcamPunch({ onPunched }) {
           <span className="text-slate-500">Punch out</span>
           <span className="font-semibold">{today?.punchOutTime || '—'}</span>
         </div>
-        {today?.punchOutTime && (
-          <p className="text-slate-500">Hours {today.totalHours || '—'}</p>
-        )}
+        <div className="flex items-center justify-between">
+          <span className="text-slate-500">Hours</span>
+          <span className="font-semibold">{today?.totalHours || '—'}</span>
+        </div>
         {today?.punchInTime && !today?.punchOutTime && (
           <textarea
             className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-teal-600"
@@ -205,31 +235,8 @@ export default function WebcamPunch({ onPunched }) {
             onChange={(event) => setOvertimeReason(event.target.value)}
           />
         )}
-        {(today?.punchInLat != null || today?.punchOutLat != null) && (
-          <p className="inline-flex items-center gap-1 text-slate-400">
-            <MapPin size={11} />
-            {today?.punchInLat != null && (
-              <a
-                className="text-teal-700 underline"
-                href={`https://www.google.com/maps?q=${today.punchInLat},${today.punchInLng}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                In {Number(today.punchInLat).toFixed(4)}, {Number(today.punchInLng).toFixed(4)}
-              </a>
-            )}
-            {today?.punchOutLat != null && (
-              <a
-                className="text-teal-700 underline"
-                href={`https://www.google.com/maps?q=${today.punchOutLat},${today.punchOutLng}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Out {Number(today.punchOutLat).toFixed(4)}, {Number(today.punchOutLng).toFixed(4)}
-              </a>
-            )}
-          </p>
-        )}
+        <GeoRow label="In" lat={today?.punchInLat} lng={today?.punchInLng} accuracy={today?.punchInAccuracy} capturedAt={today?.punchInAt} />
+        <GeoRow label="Out" lat={today?.punchOutLat} lng={today?.punchOutLng} accuracy={today?.punchOutAccuracy} capturedAt={today?.punchOutAt} />
       </div>
     </section>
   );

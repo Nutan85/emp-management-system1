@@ -60,9 +60,11 @@ function canManageAttendance(user, employee) {
 function punchCoords(body, prefix) {
   const lat = Number(body?.[`${prefix}Lat`] ?? body?.latitude);
   const lng = Number(body?.[`${prefix}Lng`] ?? body?.longitude);
+  const acc = Number(body?.[`${prefix}Acc`]) || Number(body?.accuracy);
   return {
     [`${prefix}Lat`]: Number.isFinite(lat) ? lat : undefined,
     [`${prefix}Lng`]: Number.isFinite(lng) ? lng : undefined,
+    [`${prefix}Accuracy`]: Number.isFinite(acc) && acc > 0 ? acc : undefined,
   };
 }
 

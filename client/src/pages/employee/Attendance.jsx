@@ -32,7 +32,7 @@ function weekRange(value) {
 function readLocation() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) {
-      resolve(null);
+      resolve({ denied: true });
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -40,8 +40,9 @@ function readLocation() {
         label: `${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`,
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy,
       }),
-      () => resolve(null),
+      (err) => resolve({ denied: err?.code === err?.PERMISSION_DENIED }),
       { timeout: 6000 },
     );
   });
@@ -144,10 +145,15 @@ export default function EmployeeAttendance() {
       const formData = new FormData();
       formData.append('snapshot', snapshot, 'snapshot.jpg');
       formData.append('action', action);
-      formData.append('location', geo?.label || 'Location unavailable');
-      if (geo) {
-        formData.append('latitude', geo.latitude);
-        formData.append('longitude', geo.longitude);
+      formData.append(
+        'location',
+        geo?.label || (geo?.denied ? 'Location permission denied' : 'Location unavailable'),
+      );
+      if (geo && !geo.denied) {
+        const prefix = action === 'in' ? 'punchIn' : 'punchOut';
+        formData.append(`${prefix}Lat`, geo.latitude);
+        formData.append(`${prefix}Lng`, geo.longitude);
+        formData.append(`${prefix}Acc`, geo.accuracy);
       }
       if (overtimeReason.trim()) formData.append('overtimeReason', overtimeReason.trim());
       const payload = await api('/attendance/punch', { method: 'POST', formData });
@@ -310,7 +316,7 @@ export default function EmployeeAttendance() {
               </button>
             </div>
             <p className="mt-3 inline-flex items-center gap-1.5 text-xs text-slate-400">
-              <MapPin size={13} /> Location is captured when your browser allows it.
+              <MapPin size={13} /> Location is captured when your browser allows it — if permission is denied, the punch is still recorded and marked "Location permission denied".
             </p>
           </section>
 
@@ -373,6 +379,29 @@ export default function EmployeeAttendance() {
                 Extra time counts only after 60 full minutes past 06:30 PM.
               </p>
             </div>
+
+            {(todayRecord?.punchInLat != null || todayRecord?.punchOutLat != null || todayRecord?.punchInLocation) && (
+              <div className="mt-4 space-y-1 border-t border-slate-100 pt-3 text-xs">
+                <p className="inline-flex items-center gap-1 text-slate-400">
+                  <MapPin size={11} /> Location
+                </p>
+                {todayRecord?.punchInLat != null && (
+                  <a className="block text-teal-700 underline" href={`https://www.google.com/maps?q=${todayRecord.punchInLat},${todayRecord.punchInLng}`} target="_blank" rel="noreferrer">
+                    Punch in — Lat: {Number(todayRecord.punchInLat).toFixed(5)}, Lng: {Number(todayRecord.punchInLng).toFixed(5)}
+                    {todayRecord.punchInAccuracy != null ? ` (±${Math.round(todayRecord.punchInAccuracy)}m)` : ''}
+                  </a>
+                )}
+                {todayRecord?.punchOutLat != null && (
+                  <a className="block text-teal-700 underline" href={`https://www.google.com/maps?q=${todayRecord.punchOutLat},${todayRecord.punchOutLng}`} target="_blank" rel="noreferrer">
+                    Punch out — Lat: {Number(todayRecord.punchOutLat).toFixed(5)}, Lng: {Number(todayRecord.punchOutLng).toFixed(5)}
+                    {todayRecord.punchOutAccuracy != null ? ` (±${Math.round(todayRecord.punchOutAccuracy)}m)` : ''}
+                  </a>
+                )}
+                {!todayRecord?.punchInLat && todayRecord?.punchInLocation && (
+                  <p className="text-slate-500">{todayRecord.punchInLocation}</p>
+                )}
+              </div>
+            )}
 
             {todayRecord?.snapshotUrl && (
               <img

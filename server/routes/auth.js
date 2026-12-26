@@ -26,7 +26,8 @@ function phoneCandidates(raw) {
   if (national !== digits) set.add(national);
   if (digits.length === 10) set.add(`91${digits}`);
   if (national.length === 10) set.add(`91${national}`);
-  return [...set].filter(Boolean);
+  // Placeholder phones (all zeros, too short) must never match real accounts.
+  return [...set].filter((value) => value && !/^0+$/.test(value) && value.replace(/\D/g, "").length >= 10);
 }
 
 // Public self-registration is intentionally disabled. Admins create all accounts.
