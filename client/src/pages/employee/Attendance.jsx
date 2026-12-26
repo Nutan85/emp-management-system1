@@ -3,6 +3,7 @@ import { Camera, CameraOff, Clock, ListChecks, LogIn, LogOut, MapPin } from 'luc
 import { api } from '../../api';
 import { Alert, Badge, PageHeader, Spinner, btnGhost, btnPrimary } from '../../components/ui';
 import RegularizationPanel from '../../components/RegularizationPanel';
+import WorkshopTeamAttendance from '../../components/WorkshopTeamAttendance';
 import { currentMonthInput, prettyDate, todayInput } from '../../lib/format';
 import { useAuth } from '../../context/AuthContext';
 import { isWorkshopLead } from '../../lib/workshop';
@@ -65,8 +66,6 @@ export default function EmployeeAttendance() {
   const [clock, setClock] = useState(new Date());
   const [cameraOn, setCameraOn] = useState(false);
   const [overtimeReason, setOvertimeReason] = useState('');
-  const [team, setTeam] = useState(null);
-  const [teamError, setTeamError] = useState('');
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
@@ -85,30 +84,6 @@ export default function EmployeeAttendance() {
     load();
   }, []);
 
-  // Scoped workshop team view loads independently — a failure here must never
-  // break the personal punch history or summary cards above it.
-  useEffect(() => {
-    if (!workshopLead) {
-      setTeam(null);
-      setTeamError('');
-      return;
-    }
-    let cancelled = false;
-    setTeamError('');
-    api('/attendance/team')
-      .then((payload) => {
-        if (!cancelled) setTeam(payload);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setTeam(null);
-          setTeamError(err?.message || 'Could not load workshop attendance');
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [workshopLead]);
 
   useEffect(() => {
     const timer = setInterval(() => setClock(new Date()), 1000);
@@ -445,95 +420,8 @@ export default function EmployeeAttendance() {
         </div>
       ) : (
         <>
-          {workshopLead && teamError && (
-            <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-              Workshop team attendance could not be loaded: {teamError}
-            </div>
-          )}
-          {team && (
-            <section className="mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className="font-semibold">Workshop team attendance</h2>
-                  <p className="text-xs text-slate-500">
-                    Helper · Labour · Welder staff — {prettyDate(team.date)}
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2 text-xs font-semibold">
-                  <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-emerald-700 ring-1 ring-inset ring-emerald-200">{team.stats.present} in</span>
-                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-600 ring-1 ring-inset ring-slate-200">{team.stats.notIn} not in</span>
-                  <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-rose-700 ring-1 ring-inset ring-rose-200">{team.stats.absent} absent</span>
-                  <span className="rounded-lg bg-sky-50 px-2.5 py-1 text-sky-700 ring-1 ring-inset ring-sky-200">{team.stats.onLeave} on leave</span>
-                  <span className="rounded-lg bg-amber-50 px-2.5 py-1 text-amber-800 ring-1 ring-inset ring-amber-200">{team.stats.halfDay} half shift</span>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                    <tr>
-                      {['Employee', 'Role', 'Status', 'Punch in', 'Punch out', 'Hours', 'Location'].map((heading) => (
-                        <th key={heading} className="px-4 py-2.5 font-semibold">{heading}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {team.rows.map((row) => (
-                      <tr key={row.employee._id} className="border-t border-slate-100">
-                        <td className="px-4 py-2.5">
-                          <p className="font-medium text-slate-900">{row.employee.name}</p>
-                          <p className="text-xs text-slate-400">{row.employee.employeeId || row.employee.employeeCode}</p>
-                        </td>
-                        <td className="px-4 py-2.5 text-slate-600">{row.employee.designation || '—'}</td>
-                        <td className="px-4 py-2.5"><Badge value={row.status} /></td>
-                        <td className="px-4 py-2.5 font-medium">{row.attendance?.punchInTime || '—'}</td>
-                        <td className="px-4 py-2.5 font-medium">{row.attendance?.punchOutTime || '—'}</td>
-                        <td className="px-4 py-2.5 text-slate-600">{row.attendance?.totalHours || '—'}</td>
-                        <td className="px-4 py-2.5">
-                          {row.attendance?.punchInLat != null ? (
-                            <a
-                              className="text-teal-700 underline"
-                              href={`https://www.google.com/maps?q=${row.attendance.punchInLat},${row.attendance.punchInLng}`}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              Lat: {Number(row.attendance.punchInLat).toFixed(4)}, Lng: {Number(row.attendance.punchInLng).toFixed(4)}
-                            </a>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                    {team.rows.length === 0 && (
-                      <tr><td className="px-4 py-6 text-center text-sm text-slate-400" colSpan={7}>No Helper / Labour / Welder staff found.</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              {team.rows.some((row) => row.recent.length) && (
-                <div className="border-t border-slate-100 px-4 py-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Recent punches</p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {team.rows
-                      .flatMap((row) =>
-                        row.recent.map((log) => ({ ...log, name: row.employee.name })),
-                      )
-                      .sort((a, b) => (a.date < b.date ? 1 : -1))
-                      .slice(0, 10)
-                      .map((log, index) => (
-                        <span
-                          key={index}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 ring-1 ring-inset ring-slate-200"
-                        >
-                          <span className="font-semibold text-slate-800">{log.name.split(' ')[0]}</span>
-                          {log.date.slice(5)} · {log.punchInTime || '—'}–{log.punchOutTime || '—'}
-                          <Badge value={log.status} />
-                        </span>
-                      ))}
-                  </div>
-                </div>
-              )}
-            </section>
+          {workshopLead && (
+            <WorkshopTeamAttendance period={period} day={day} month={month} />
           )}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[

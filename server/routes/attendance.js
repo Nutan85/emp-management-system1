@@ -251,17 +251,56 @@ router.patch('/me/overtime-reason', async (req, res, next) => {
   }
 });
 
+function slimTeamLog(log) {
+  return {
+    date: toDateKey(log.date),
+    status: log.status || '',
+    punchInTime: log.punchInTime || '',
+    punchOutTime: log.punchOutTime || '',
+    punchInLat: log.punchInLat ?? null,
+    punchInLng: log.punchInLng ?? null,
+    punchOutLat: log.punchOutLat ?? null,
+    punchOutLng: log.punchOutLng ?? null,
+    totalHours: log.totalHours || '',
+    isLate: Boolean(log.isLate),
+    lateMinutes: log.lateMinutes || 0,
+  };
+}
+
+function hoursValue(value) {
+  const match = String(value || '').match(/(\d+)\s*h(?:\s*(\d+))?/i);
+  return match ? Number(match[1]) + Number(match[2] || 0) / 60 : 0;
+}
+
+function emptyTeamStats() {
+  return { present: 0, absent: 0, halfDay: 0, late: 0, onLeave: 0, notIn: 0, hours: 0 };
+}
+
+function tallyTeamDay(stats, status, isLate, hours) {
+  if (status === 'Present' || status === 'Late Commers') stats.present += 1;
+  else if (status === 'Absent') stats.absent += 1;
+  else if (status === 'Half Day') stats.halfDay += 1;
+  else if (status === 'On Leave') stats.onLeave += 1;
+  if (isLate || status === 'Late Commers') stats.late += 1;
+  stats.hours += hours;
+}
+
 // Scoped workshop attendance for the Workshop Incharge (Firoz Ahmad, 10007):
-// today's roll call plus recent punches for Helper / Labour / Labor / Welder
-// staff only. Every other role gets 403 — they use the manager/admin views.
+// Helper / Labour / Labor / Welder staff plus his own record. Supports
+// ?date=YYYY-MM-DD (day roll call, default today) and ?month=YYYY-MM
+// (per-employee day grid + monthly aggregates). Every other role gets 403.
 router.get('/team', async (req, res, next) => {
   try {
     if (!(await isScopedSupervisor(req.user))) {
       return res.status(403).json({ message: 'Scoped team access required' });
     }
-    const day = req.query.date ? parseDateInput(req.query.date) : startOfDay();
-    const next = new Date(day);
-    next.setDate(next.getDate() + 1);
+    const monthParam = String(req.query.month || '');
+    const monthMode = /^\d{4}-\d{2}$/.test(monthParam);
+    const day = monthMode
+      ? null
+      : req.query.date
+        ? parseDateInput(req.query.date)
+        : startOfDay();
     const employees = await User.find({
       ...attendanceScope(req.user, undefined, true),
       status: 'Active',
@@ -269,12 +308,50 @@ router.get('/team', async (req, res, next) => {
       .sort({ name: 1 })
       .select('name employeeId employeeCode designation role phone')
       .lean();
+    const employeeIds = employees.map((employee) => employee._id);
+
+    if (monthMode) {
+      const [year, month] = monthParam.split('-').map(Number);
+      const monthStart = new Date(year, month - 1, 1);
+      const monthEnd = new Date(year, month, 1);
+      const logs = employeeIds.length
+        ? await Attendance.find({
+            employeeId: { $in: employeeIds },
+            date: { $gte: monthStart, $lt: monthEnd },
+          }).lean()
+        : [];
+      const totals = emptyTeamStats();
+      const rows = employees.map((employee) => {
+        const days = logs
+          .filter((log) => String(log.employeeId) === String(employee._id))
+          .sort((a, b) => new Date(a.date) - new Date(b.date))
+          .map(slimTeamLog);
+        const stats = emptyTeamStats();
+        for (const entry of days) {
+          tallyTeamDay(stats, entry.status, entry.isLate, hoursValue(entry.totalHours));
+        }
+        for (const key of Object.keys(totals)) totals[key] += stats[key];
+        return { employee, days, stats };
+      });
+      totals.hours = Math.round(totals.hours * 10) / 10;
+      return res.json({
+        mode: 'month',
+        month: monthParam,
+        stats: { total: rows.length, ...totals },
+        rows,
+      });
+    }
+
+    const next = new Date(day);
+    next.setDate(next.getDate() + 1);
     const recentStart = new Date(day);
     recentStart.setDate(recentStart.getDate() - 6);
-    const logs = await Attendance.find({
-      employeeId: { $in: employees.map((employee) => employee._id) },
-      date: { $gte: recentStart, $lt: next },
-    }).lean();
+    const logs = employeeIds.length
+      ? await Attendance.find({
+          employeeId: { $in: employeeIds },
+          date: { $gte: recentStart, $lt: next },
+        }).lean()
+      : [];
     const key = (employeeId, date) => `${String(employeeId)}|${toDateKey(date)}`;
     const byDay = new Map(logs.map((log) => [key(log.employeeId, log.date), log]));
     const dayKey = toDateKey(day);
@@ -288,40 +365,18 @@ router.get('/team', async (req, res, next) => {
         )
         .sort((a, b) => new Date(b.date) - new Date(a.date))
         .slice(0, 5)
-        .map((log) => ({
-          date: toDateKey(log.date),
-          status: log.status,
-          punchInTime: log.punchInTime || '',
-          punchOutTime: log.punchOutTime || '',
-          punchInLat: log.punchInLat ?? null,
-          punchInLng: log.punchInLng ?? null,
-          punchOutLat: log.punchOutLat ?? null,
-          punchOutLng: log.punchOutLng ?? null,
-          totalHours: log.totalHours || '',
-          isLate: Boolean(log.isLate),
-        }));
+        .map(slimTeamLog);
       return {
         employee,
         status: today?.status || 'Not punched in',
-        attendance: today
-          ? {
-              punchInTime: today.punchInTime || '',
-              punchOutTime: today.punchOutTime || '',
-              punchInLat: today.punchInLat ?? null,
-              punchInLng: today.punchInLng ?? null,
-              punchOutLat: today.punchOutLat ?? null,
-              punchOutLng: today.punchOutLng ?? null,
-              totalHours: today.totalHours || '',
-              isLate: Boolean(today.isLate),
-              lateMinutes: today.lateMinutes || 0,
-            }
-          : null,
+        attendance: today ? slimTeamLog(today) : null,
         recent,
       };
     });
     const count = (statuses) =>
       rows.filter((row) => statuses.includes(row.status)).length;
     res.json({
+      mode: 'day',
       date: dayKey,
       stats: {
         total: rows.length,
