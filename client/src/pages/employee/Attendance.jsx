@@ -4,6 +4,8 @@ import { api } from '../../api';
 import { Alert, Badge, PageHeader, Spinner, btnGhost, btnPrimary } from '../../components/ui';
 import RegularizationPanel from '../../components/RegularizationPanel';
 import { currentMonthInput, prettyDate, todayInput } from '../../lib/format';
+import { useAuth } from '../../context/AuthContext';
+import { isWorkshopLead } from '../../lib/workshop';
 
 const PERIODS = ['Daily', 'Weekly', 'Monthly', 'All'];
 
@@ -49,6 +51,8 @@ function readLocation() {
 }
 
 export default function EmployeeAttendance() {
+  const { user } = useAuth();
+  const workshopLead = isWorkshopLead(user);
   const [tab, setTab] = useState('history');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -62,6 +66,7 @@ export default function EmployeeAttendance() {
   const [cameraOn, setCameraOn] = useState(false);
   const [overtimeReason, setOvertimeReason] = useState('');
   const [team, setTeam] = useState(null);
+  const [teamError, setTeamError] = useState('');
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
@@ -71,13 +76,6 @@ export default function EmployeeAttendance() {
       setData(payload);
       setOvertimeReason((current) => current || payload.today?.overtimeReason || '');
       setError('');
-      if (payload.scopedTeam) {
-        api('/attendance/team')
-          .then(setTeam)
-          .catch(() => setTeam(null));
-      } else {
-        setTeam(null);
-      }
     } catch (err) {
       setError(err.message);
     }
@@ -86,6 +84,31 @@ export default function EmployeeAttendance() {
   useEffect(() => {
     load();
   }, []);
+
+  // Scoped workshop team view loads independently — a failure here must never
+  // break the personal punch history or summary cards above it.
+  useEffect(() => {
+    if (!workshopLead) {
+      setTeam(null);
+      setTeamError('');
+      return;
+    }
+    let cancelled = false;
+    setTeamError('');
+    api('/attendance/team')
+      .then((payload) => {
+        if (!cancelled) setTeam(payload);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setTeam(null);
+          setTeamError(err?.message || 'Could not load workshop attendance');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workshopLead]);
 
   useEffect(() => {
     const timer = setInterval(() => setClock(new Date()), 1000);
@@ -422,6 +445,11 @@ export default function EmployeeAttendance() {
         </div>
       ) : (
         <>
+          {workshopLead && teamError && (
+            <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              Workshop team attendance could not be loaded: {teamError}
+            </div>
+          )}
           {team && (
             <section className="mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
