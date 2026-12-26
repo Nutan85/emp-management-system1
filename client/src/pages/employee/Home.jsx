@@ -93,32 +93,10 @@ export default function EmployeeHome() {
       <h1 className="mt-1 text-2xl font-semibold tracking-tight">Hello, {user?.name?.split(' ')[0]}</h1>
       <p className="mt-1 text-sm text-slate-500">{user?.designation} · {user?.department} · ID {user?.employeeId}</p>
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-3">
-        <Link
-          to="/employee/attendance"
-          className="group cursor-pointer rounded-2xl bg-[#0A0E1A] px-5 py-4 text-white shadow-sm transition hover:shadow-md lg:col-span-2"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-teal-300">Today · {prettyDate(new Date())}</p>
-              <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <p className="text-2xl font-semibold">{data.today?.status || 'Not marked'}</p>
-                <p className="text-xs text-slate-300">
-                  {data.today?.punchInTime ? `In ${data.today.punchInTime}` : 'Punch in open'}
-                  {data.today?.punchOutTime ? ` · Out ${data.today.punchOutTime}` : ''}
-                  {data.today?.totalHours ? ` · ${data.today.totalHours}` : ''}
-                </p>
-              </div>
-            </div>
-            <span className="inline-flex items-center gap-1.5 rounded-xl bg-teal-500 px-4 py-2 text-sm font-semibold text-[#04211c] transition group-hover:bg-teal-400">
-              Open attendance <ArrowUpRight size={15} />
-            </span>
-          </div>
-        </Link>
-
+      <div className="mt-6 grid gap-4 lg:grid-cols-12">
         <Link
           to="/employee/daily-work"
-          className="group cursor-pointer rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-500/40 hover:shadow-md"
+          className="group cursor-pointer rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-emerald-500/40 hover:shadow-md lg:col-span-12"
         >
           <div className="flex items-start justify-between gap-3">
             <div>

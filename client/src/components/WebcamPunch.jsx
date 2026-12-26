@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, LogIn, LogOut, MapPin } from 'lucide-react';
+import { Camera, CameraOff, LogIn, LogOut } from 'lucide-react';
 import { api } from '../api';
-import { Badge, btnGhost, btnPrimary } from './ui';
+import { btnGhost, btnPrimary } from './ui';
 import { prettyDate } from '../lib/format';
 
 function readLocation() {
@@ -18,26 +18,6 @@ function readLocation() {
       { timeout: 6000 },
     );
   });
-}
-
-function GeoRow({ label, lat, lng, accuracy, capturedAt }) {
-  if (lat == null) return null;
-  return (
-    <p className="inline-flex flex-wrap items-center gap-x-1.5 text-slate-500">
-      <MapPin size={11} className="text-teal-700" />
-      <span className="font-semibold text-slate-600">{label}</span>
-      <a
-        className="text-teal-700 underline"
-        href={`https://www.google.com/maps?q=${lat},${lng}`}
-        target="_blank"
-        rel="noreferrer"
-      >
-        Lat: {Number(lat).toFixed(5)}, Lng: {Number(lng).toFixed(5)}
-      </a>
-      {accuracy != null && <span>±{Math.round(accuracy)}m</span>}
-      {capturedAt && <span>at {new Date(capturedAt).toLocaleTimeString('en-IN')}</span>}
-    </p>
-  );
 }
 
 // Compact webcam check-in card shared by dashboards. Uses the same
@@ -152,7 +132,6 @@ export default function WebcamPunch({ onPunched }) {
   }
 
   const today = data?.today || null;
-  const punched = Boolean(today?.punchInTime || today?.punchOutTime);
 
   return (
     <section className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -209,35 +188,15 @@ export default function WebcamPunch({ onPunched }) {
         </button>
       </div>
 
-      <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-slate-500">Status</span>
-          <Badge value={punched ? today.status : 'Not punched in'} />
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-slate-500">Punch in</span>
-          <span className="font-semibold">{today?.punchInTime || '—'}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-slate-500">Punch out</span>
-          <span className="font-semibold">{today?.punchOutTime || '—'}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-slate-500">Hours</span>
-          <span className="font-semibold">{today?.totalHours || '—'}</span>
-        </div>
-        {today?.punchInTime && !today?.punchOutTime && (
-          <textarea
-            className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-teal-600"
-            rows={2}
-            value={overtimeReason}
-            placeholder="Overtime reason (needed after 06:30 PM)"
-            onChange={(event) => setOvertimeReason(event.target.value)}
-          />
-        )}
-        <GeoRow label="In" lat={today?.punchInLat} lng={today?.punchInLng} accuracy={today?.punchInAccuracy} capturedAt={today?.punchInAt} />
-        <GeoRow label="Out" lat={today?.punchOutLat} lng={today?.punchOutLng} accuracy={today?.punchOutAccuracy} capturedAt={today?.punchOutAt} />
-      </div>
+      {today?.punchInTime && !today?.punchOutTime && (
+        <textarea
+          className="mt-3 w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-teal-600"
+          rows={2}
+          value={overtimeReason}
+          placeholder="Overtime reason (needed after 06:30 PM)"
+          onChange={(event) => setOvertimeReason(event.target.value)}
+        />
+      )}
     </section>
   );
 }
