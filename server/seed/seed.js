@@ -78,6 +78,95 @@ export const DEFAULT_ACCOUNTS = [
   },
 ];
 
+// Portal demo logins requested for testing. These use dedicated 9xxxx codes
+// because the legacy 10xxx ids now belong to real employee profiles — matching
+// is by EMAIL ONLY so real users are never touched.
+export const DEMO_PORTAL_ACCOUNTS = [
+  {
+    employeeId: "90010",
+    name: "Manager A (Demo)",
+    email: "manager.a@kpindustries.com",
+    password: "Manager@123",
+    role: "manager",
+    designation: "Manager",
+    phone: "9000000010",
+    branch: "Katraj HQ",
+    department: "Administration",
+    status: "Active",
+  },
+  {
+    employeeId: "90011",
+    name: "Manager B (Demo)",
+    email: "manager.b@kpindustries.com",
+    password: "Manager@123",
+    role: "manager",
+    designation: "Service Manager",
+    phone: "9000000011",
+    branch: "Velu Branch",
+    department: "Field Service",
+    status: "Active",
+  },
+  {
+    employeeId: "90012",
+    name: "Employee Demo",
+    email: "employee@kpindustries.com",
+    password: "Employee@123",
+    role: "employee",
+    designation: "Service Engineer",
+    phone: "9000000012",
+    branch: "Katraj HQ",
+    department: "Field Service",
+    status: "Active",
+  },
+  {
+    employeeId: "90013",
+    name: "Rohan (Demo)",
+    email: "rohan@kpindustries.com",
+    password: "Employee@123",
+    role: "employee",
+    designation: "Helper",
+    phone: "9000000013",
+    branch: "Katraj HQ",
+    department: "Field Service",
+    status: "Active",
+  },
+];
+
+// Idempotent upsert of the portal demo accounts by email only. Demo employees
+// report to Manager A so the manager portal shows a team during testing.
+// Never matches or modifies KP Admin or any real employee record.
+export async function ensureDemoPortalAccounts() {
+  for (const account of DEMO_PORTAL_ACCOUNTS) {
+    const { password, ...rest } = account;
+    const hashed = await bcrypt.hash(password, 10);
+    const existing = await User.findOne({ email: account.email });
+    const managerA =
+      rest.role === "employee"
+        ? await User.findOne({ email: "manager.a@kpindustries.com" }).select("_id")
+        : null;
+    const data = {
+      ...rest,
+      password: hashed,
+      mustChangePassword: false,
+      isDemo: true,
+      isExEmployee: false,
+      status: "Active",
+    };
+    if (!existing) {
+      await User.create({
+        ...data,
+        managerId: rest.role === "employee" && managerA ? managerA._id : null,
+      });
+      continue;
+    }
+    Object.assign(existing, data, { isDemo: true });
+    if (existing.role === "employee" && !existing.managerId && managerA) {
+      existing.managerId = managerA._id;
+    }
+    await existing.save();
+  }
+}
+
 // Seeded employees are split across the two managers by employee ID.
 const REPORTING_MANAGER = {
   10001: "manager.a@kpindustries.com",
@@ -1075,13 +1164,14 @@ export async function seed() {
     // (departments, salary templates, rules) employees need at onboarding.
     // No demo staff or sample transactions are created.
     await ensureAdminAccounts();
+    await ensureDemoPortalAccounts();
     await Promise.all([
       ensureEmployeeCodes(),
       seedMasters(),
       ensureDefaultRules(),
       ensureProjectMasters(),
     ]);
-    console.log("Demo seed disabled. Admin account ensured; no sample data created.");
+    console.log("Demo seed disabled. Admin + portal demo accounts ensured; no sample data created.");
     return;
   }
 
