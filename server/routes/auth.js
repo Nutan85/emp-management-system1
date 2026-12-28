@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
 import { DEFAULT_ACCOUNTS, ensureAdminAccounts, ensureDefaultAccounts, isDemoSeedEnabled } from "../seed/seed.js";
+import { devOtpAllowed, normalizeOtpPhone, sendOtpSms } from "../utils/otpDelivery.js";
 
 const router = Router();
 
@@ -149,9 +150,10 @@ router.post("/login", async (req, res, next) => {
 });
 
 // ---- Forgot password via OTP ----
-// The OTP is generated server-side, stored hashed with a 10-minute expiry, and
-// "sent" to the registered phone/email. Until an SMS/email gateway is wired in,
-// the code is also returned in the response so the flow is usable end-to-end.
+// The OTP is generated server-side, stored hashed with a 10-minute expiry,
+// and delivered by SMS to the user's registered phone via the configured
+// provider (OTP_PROVIDER + credentials). The code is only returned in the
+// response when devOtpAllowed() — never by default on production.
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
@@ -184,7 +186,44 @@ router.post("/forgot-password", async (req, res, next) => {
     user.otpAttempts = 0;
     await user.save();
 
-    res.json({ ...generic, otp, expiresInSeconds: OTP_TTL_MS / 1000 });
+    // Deliver via SMS to the first valid registered phone (primary or alt).
+    const phone = [user.phone, user.altPhone].map(normalizeOtpPhone).find(Boolean) || null;
+    let smsError = null;
+    if (phone) {
+      try {
+        const { provider } = await sendOtpSms(phone, otp);
+        return res.json({
+          ...generic,
+          channel: "sms",
+          provider,
+          expiresInSeconds: OTP_TTL_MS / 1000,
+        });
+      } catch (error) {
+        smsError = error.message;
+        console.error("OTP SMS delivery failed:", smsError);
+      }
+    }
+
+    // Dev fallback: return the code on-screen only outside production
+    // (or with the explicit double opt-in flags on production).
+    if (devOtpAllowed()) {
+      return res.json({
+        ...generic,
+        channel: "dev",
+        otp,
+        expiresInSeconds: OTP_TTL_MS / 1000,
+        ...(smsError ? { devWarning: `SMS delivery failed: ${smsError}` } : {}),
+      });
+    }
+
+    if (smsError) {
+      return res.status(502).json({
+        message: "The OTP could not be delivered right now. Please try again or contact your administrator.",
+      });
+    }
+    return res.status(400).json({
+      message: "No valid phone number is registered for OTP delivery. Contact your administrator.",
+    });
   } catch (error) {
     next(error);
   }

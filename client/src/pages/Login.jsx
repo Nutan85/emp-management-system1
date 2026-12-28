@@ -46,7 +46,9 @@ export default function Login() {
       setInfo(
         result.otp
           ? `OTP sent. (Dev mode) Your code is ${result.otp} — valid for ${Math.round(result.expiresInSeconds / 60)} minutes.`
-          : result.message
+          : result.channel === "sms"
+            ? `OTP sent to your registered mobile number — valid for ${Math.round((result.expiresInSeconds || 600) / 60)} minutes.`
+            : result.message
       );
       setMode("forgot2");
     } catch (err) {
