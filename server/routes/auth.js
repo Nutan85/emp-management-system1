@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
 import { DEFAULT_ACCOUNTS, ensureAdminAccounts, ensureDefaultAccounts, isDemoSeedEnabled } from "../seed/seed.js";
-import { devOtpAllowed, normalizeOtpPhone, sendOtpSms } from "../utils/otpDelivery.js";
+import { devOtpAllowed, normalizeEmail, normalizeOtpPhone, sendOtpEmail, sendOtpSms } from "../utils/otpDelivery.js";
 
 const router = Router();
 
@@ -158,6 +158,26 @@ router.post("/login", async (req, res, next) => {
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 
+// In-memory OTP request throttle (per serverless instance): max 3 requests per
+// identifier and 10 per IP inside the OTP validity window.
+const otpRequestLog = new Map();
+function otpRequestAllowed(key, max) {
+  const now = Date.now();
+  const hits = (otpRequestLog.get(key) || []).filter((time) => now - time < OTP_TTL_MS);
+  if (hits.length >= max) {
+    otpRequestLog.set(key, hits);
+    return false;
+  }
+  hits.push(now);
+  otpRequestLog.set(key, hits);
+  if (otpRequestLog.size > 5000) {
+    for (const [k, v] of otpRequestLog) {
+      if (!v.some((time) => now - time < OTP_TTL_MS)) otpRequestLog.delete(k);
+    }
+  }
+  return true;
+}
+
 async function findUserByIdentifier(identifier) {
   const value = String(identifier || "").trim();
   if (!value) return null;
@@ -173,6 +193,21 @@ async function findUserByIdentifier(identifier) {
 router.post("/forgot-password", async (req, res, next) => {
   try {
     const identifier = String(req.body.identifier || req.body.email || "").trim();
+    if (!identifier) {
+      return res.status(400).json({ message: "Email or phone number is required" });
+    }
+    const clientIp =
+      String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() ||
+      req.ip ||
+      "unknown";
+    if (
+      !otpRequestAllowed(`id:${identifier.toLowerCase()}`, 3) ||
+      !otpRequestAllowed(`ip:${clientIp}`, 10)
+    ) {
+      return res.status(429).json({
+        message: "Too many OTP requests. Please wait a few minutes and try again.",
+      });
+    }
     const user = await findUserByIdentifier(identifier);
     // Always respond the same way so the endpoint can't be used to enumerate accounts.
     const generic = {
@@ -186,23 +221,38 @@ router.post("/forgot-password", async (req, res, next) => {
     user.otpAttempts = 0;
     await user.save();
 
-    // Deliver via SMS to the first valid registered phone (primary or alt).
+    // Deliver via the channel matching the identifier first (email→email,
+    // phone→SMS), then fall back to the user's other registered channel.
+    const email = normalizeEmail(user.email);
     const phone = [user.phone, user.altPhone].map(normalizeOtpPhone).find(Boolean) || null;
-    let smsError = null;
-    if (phone) {
+    const byEmail = identifier.includes("@");
+    const attempts = byEmail
+      ? [
+          ["email", email],
+          ["sms", phone],
+        ]
+      : [
+          ["sms", phone],
+          ["email", email],
+        ];
+    const deliveryErrors = [];
+    for (const [channel, target] of attempts) {
+      if (!target) continue;
       try {
-        const { provider } = await sendOtpSms(phone, otp);
+        const { provider } =
+          channel === "sms" ? await sendOtpSms(target, otp) : await sendOtpEmail(target, otp);
         return res.json({
           ...generic,
-          channel: "sms",
+          channel,
           provider,
           expiresInSeconds: OTP_TTL_MS / 1000,
         });
       } catch (error) {
-        smsError = error.message;
-        console.error("OTP SMS delivery failed:", smsError);
+        deliveryErrors.push(`${channel}: ${error.message}`);
+        console.error(`OTP ${channel} delivery failed:`, error.message);
       }
     }
+    const deliveryError = deliveryErrors.join(" | ") || "no reachable contact channel";
 
     // Dev fallback: return the code on-screen only outside production
     // (or with the explicit double opt-in flags on production).
@@ -212,17 +262,17 @@ router.post("/forgot-password", async (req, res, next) => {
         channel: "dev",
         otp,
         expiresInSeconds: OTP_TTL_MS / 1000,
-        ...(smsError ? { devWarning: `SMS delivery failed: ${smsError}` } : {}),
+        ...(deliveryError ? { devWarning: `OTP delivery failed: ${deliveryError}` } : {}),
       });
     }
 
-    if (smsError) {
-      return res.status(502).json({
-        message: "The OTP could not be delivered right now. Please try again or contact your administrator.",
+    if (!phone && !email) {
+      return res.status(400).json({
+        message: "No valid phone number or email is registered for OTP delivery. Contact your administrator.",
       });
     }
-    return res.status(400).json({
-      message: "No valid phone number is registered for OTP delivery. Contact your administrator.",
+    return res.status(502).json({
+      message: "The OTP could not be delivered right now. Please try again or contact your administrator.",
     });
   } catch (error) {
     next(error);

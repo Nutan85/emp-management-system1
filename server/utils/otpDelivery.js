@@ -1,10 +1,15 @@
-// OTP delivery for the forgot-password flow.
+// OTP delivery for the forgot-password flow — SMS to any valid registered
+// phone AND email to any valid registered email.
 //
-// Providers (set OTP_PROVIDER or auto-detected from credentials):
+// SMS providers (OTP_PROVIDER or auto-detected):
 //   msg91      — MSG91_AUTH_KEY (+ MSG91_SENDER_ID, optional MSG91_TEMPLATE_ID for DLT)
 //   fast2sms   — FAST2SMS_API_KEY (+ optional FAST2SMS_SENDER_ID, FAST2SMS_PE_ID)
 //   2factor    — TWOFACTOR_API_KEY
 //   twilio     — TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM
+//
+// Email providers (EMAIL_PROVIDER or auto-detected):
+//   resend     — RESEND_API_KEY, RESEND_FROM (verified sender, e.g. otp@yourdomain.com)
+//   sendgrid   — SENDGRID_API_KEY, SENDGRID_FROM
 //
 // Dev fallback: the OTP is returned in the API response ONLY when
 // devOtpAllowed() is true — never by default on production.
@@ -26,6 +31,11 @@ export function normalizeOtpPhone(raw) {
   if (!digits || /^0+$/.test(digits)) return null;
   const national = digits.replace(/^91(?=\d{10}$)/, '').replace(/^0(?=\d{10}$)/, '');
   return /^[6-9]\d{9}$/.test(national) ? `91${national}` : null;
+}
+
+export function normalizeEmail(raw) {
+  const value = String(raw || '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? value : null;
 }
 
 function detectProvider() {
@@ -143,5 +153,73 @@ export async function sendOtpSms(phone, otp) {
     );
   }
   await send(phone, otp);
+  return { provider };
+}
+
+// ---- Email OTP ----
+
+function emailMessage(otp) {
+  return {
+    subject: 'Your KP Industries password reset OTP',
+    text: `Your KP Industries password reset OTP is ${otp}. Valid for 10 minutes. Do not share it with anyone.`,
+    html: `<p>Your KP Industries password reset OTP is <strong>${otp}</strong>.</p><p>Valid for 10 minutes. Do not share it with anyone.</p>`,
+  };
+}
+
+function detectEmailProvider() {
+  const explicit = String(process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
+  if (explicit) return explicit;
+  if (process.env.RESEND_API_KEY) return 'resend';
+  if (process.env.SENDGRID_API_KEY) return 'sendgrid';
+  return '';
+}
+
+async function resendSend(email, otp) {
+  const from = process.env.RESEND_FROM;
+  if (!from) throw new Error('RESEND_FROM is not configured (use a verified sender like otp@yourdomain.com)');
+  const { subject, text, html } = emailMessage(otp);
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to: email, subject, text, html }),
+  });
+  const body = await response.text();
+  if (!response.ok) throw new Error(`Resend failed (${response.status}): ${body.slice(0, 200)}`);
+}
+
+async function sendgridSend(email, otp) {
+  const from = process.env.SENDGRID_FROM;
+  if (!from) throw new Error('SENDGRID_FROM is not configured');
+  const { subject, text, html } = emailMessage(otp);
+  const response = await fetch('https://api.sendgrid.com/v3/mail/send', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.SENDGRID_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      personalizations: [{ to: [{ email }] }],
+      from: { email: from },
+      subject,
+      content: [
+        { type: 'text/plain', value: text },
+        { type: 'text/html', value: html },
+      ],
+    }),
+  });
+  const body = await response.text();
+  if (!response.ok) throw new Error(`SendGrid failed (${response.status}): ${body.slice(0, 200)}`);
+}
+
+const EMAIL_PROVIDERS = { resend: resendSend, sendgrid: sendgridSend };
+
+// Sends the OTP email. Throws a descriptive Error when the provider is
+// unconfigured or the gateway rejects the request.
+export async function sendOtpEmail(email, otp) {
+  const provider = detectEmailProvider();
+  const send = EMAIL_PROVIDERS[provider];
+  if (!send) {
+    throw new Error(
+      'Email provider not configured — set EMAIL_PROVIDER plus credentials (RESEND_API_KEY + RESEND_FROM / SENDGRID_API_KEY + SENDGRID_FROM)',
+    );
+  }
+  await send(email, otp);
   return { provider };
 }
