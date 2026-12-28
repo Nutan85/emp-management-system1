@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
 import { DEFAULT_ACCOUNTS, ensureAdminAccounts, ensureDefaultAccounts, isDemoSeedEnabled } from "../seed/seed.js";
-import { devOtpAllowed, normalizeEmail, normalizeOtpPhone, sendOtpEmail, sendOtpSms } from "../utils/otpDelivery.js";
+import { devOtpAllowed, emailProviderStatus, normalizeEmail, normalizeOtpPhone, sendOtpEmail, sendOtpSms, smsProviderStatus } from "../utils/otpDelivery.js";
 
 const router = Router();
 
@@ -271,6 +271,21 @@ router.post("/forgot-password", async (req, res, next) => {
         message: "No valid phone number or email is registered for OTP delivery. Contact your administrator.",
       });
     }
+
+    // Diagnostics: if no provider is configured at all, tell admins exactly
+    // which env vars are missing (names only — never secret values).
+    const smsStatus = smsProviderStatus();
+    const emailStatus = emailProviderStatus();
+    if (!smsStatus.configured && !emailStatus.configured) {
+      const missing = [...smsStatus.missing, ...emailStatus.missing];
+      console.error("OTP delivery not configured — missing env vars:", missing.join(", "));
+      return res.status(503).json({
+        message:
+          "OTP delivery is not configured on this server. An administrator must set the SMS provider (OTP_PROVIDER + MSG91_*/FAST2SMS_*/TWOFACTOR_*/TWILIO_* ) and/or email provider (EMAIL_PROVIDER + RESEND_*/SENDGRID_* ) environment variables.",
+        code: "OTP_NOT_CONFIGURED",
+      });
+    }
+    console.error("OTP delivery failed:", deliveryError);
     return res.status(502).json({
       message: "The OTP could not be delivered right now. Please try again or contact your administrator.",
     });

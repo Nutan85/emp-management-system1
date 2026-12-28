@@ -38,14 +38,40 @@ export function normalizeEmail(raw) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) ? value : null;
 }
 
+const PROVIDER_REQUIREMENTS = {
+  msg91: ['MSG91_AUTH_KEY'],
+  fast2sms: ['FAST2SMS_API_KEY'],
+  '2factor': ['TWOFACTOR_API_KEY'],
+  twofactor: ['TWOFACTOR_API_KEY'],
+  twilio: ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM'],
+};
+
 function detectProvider() {
   const explicit = String(process.env.OTP_PROVIDER || '').trim().toLowerCase();
   if (explicit) return explicit;
   if (process.env.MSG91_AUTH_KEY) return 'msg91';
   if (process.env.FAST2SMS_API_KEY) return 'fast2sms';
   if (process.env.TWOFACTOR_API_KEY) return '2factor';
+  if (process.env.TWOFACTOR_API_KEY) return '2factor';
   if (process.env.TWILIO_ACCOUNT_SID) return 'twilio';
   return '';
+}
+
+// Diagnostics for admins: which provider is selected and which env vars are
+// missing. Never includes secret values — names only.
+export function smsProviderStatus() {
+  const provider = detectProvider();
+  if (!provider || !PROVIDERS[provider]) {
+    return {
+      configured: false,
+      provider: provider || null,
+      missing: provider
+        ? [`credentials for OTP_PROVIDER=${provider}`]
+        : ['OTP_PROVIDER or provider credentials (MSG91_AUTH_KEY / FAST2SMS_API_KEY / TWOFACTOR_API_KEY / TWILIO_*)'],
+    };
+  }
+  const missing = (PROVIDER_REQUIREMENTS[provider] || []).filter((key) => !process.env[key]);
+  return { configured: missing.length === 0, provider, missing };
 }
 
 function otpMessage(otp) {
@@ -166,12 +192,32 @@ function emailMessage(otp) {
   };
 }
 
+const EMAIL_PROVIDER_REQUIREMENTS = {
+  resend: ['RESEND_API_KEY', 'RESEND_FROM'],
+  sendgrid: ['SENDGRID_API_KEY', 'SENDGRID_FROM'],
+};
+
 function detectEmailProvider() {
   const explicit = String(process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
   if (explicit) return explicit;
   if (process.env.RESEND_API_KEY) return 'resend';
   if (process.env.SENDGRID_API_KEY) return 'sendgrid';
   return '';
+}
+
+export function emailProviderStatus() {
+  const provider = detectEmailProvider();
+  if (!provider || !EMAIL_PROVIDERS[provider]) {
+    return {
+      configured: false,
+      provider: provider || null,
+      missing: provider
+        ? [`credentials for EMAIL_PROVIDER=${provider}`]
+        : ['EMAIL_PROVIDER or provider credentials (RESEND_API_KEY+RESEND_FROM / SENDGRID_API_KEY+SENDGRID_FROM)'],
+    };
+  }
+  const missing = (EMAIL_PROVIDER_REQUIREMENTS[provider] || []).filter((key) => !process.env[key]);
+  return { configured: missing.length === 0, provider, missing };
 }
 
 async function resendSend(email, otp) {
