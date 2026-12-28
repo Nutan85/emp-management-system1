@@ -20,7 +20,7 @@ export async function api(path, { method = "GET", body, formData, timeout } = {}
   if (controller) options.signal = controller.signal;
 
   const baseUrl = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
-  console.log("API BASE URL:", import.meta.env.VITE_API_URL);
+  if (import.meta.env.DEV) console.log("API BASE URL:", import.meta.env.VITE_API_URL ?? "(same-origin)");
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const apiPath = normalizedPath.startsWith("/api")
     ? normalizedPath

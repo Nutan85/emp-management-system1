@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import Payroll from '../models/Payroll.js';
 import User from '../models/User.js';
 import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
@@ -124,6 +125,9 @@ router.patch('/:id/status', requireManagerOrAdmin, async (req, res, next) => {
   try {
     if (!['Pending', 'Processing', 'Paid'].includes(req.body.status)) {
       return res.status(400).json({ message: 'Invalid payment status' });
+    }
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'No payroll record yet — upload a salary receipt first' });
     }
     const payroll = await Payroll.findById(req.params.id);
     if (!payroll) return res.status(404).json({ message: 'Salary record not found' });
