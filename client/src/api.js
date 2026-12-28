@@ -42,6 +42,9 @@ export async function api(path, { method = "GET", body, formData, timeout } = {}
   }
 
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message || "Request failed");
+  if (!response.ok) {
+    const detail = data.message || data.error || `HTTP ${response.status}`;
+    throw new Error(detail === `HTTP ${response.status}` ? `Request failed (${response.status})` : detail);
+  }
   return data;
 }

@@ -10,6 +10,7 @@
 // Email providers (EMAIL_PROVIDER or auto-detected):
 //   resend     — RESEND_API_KEY, RESEND_FROM (verified sender, e.g. otp@yourdomain.com)
 //   sendgrid   — SENDGRID_API_KEY, SENDGRID_FROM
+//   smtp       — EMAIL_SMTP_HOST, EMAIL_SMTP_PORT (587), EMAIL_SMTP_USER, EMAIL_SMTP_PASS, EMAIL_SMTP_FROM
 //
 // Dev fallback: the OTP is returned in the API response ONLY when
 // devOtpAllowed() is true — never by default on production.
@@ -195,6 +196,7 @@ function emailMessage(otp) {
 const EMAIL_PROVIDER_REQUIREMENTS = {
   resend: ['RESEND_API_KEY', 'RESEND_FROM'],
   sendgrid: ['SENDGRID_API_KEY', 'SENDGRID_FROM'],
+  smtp: ['EMAIL_SMTP_HOST', 'EMAIL_SMTP_FROM'],
 };
 
 function detectEmailProvider() {
@@ -202,6 +204,7 @@ function detectEmailProvider() {
   if (explicit) return explicit;
   if (process.env.RESEND_API_KEY) return 'resend';
   if (process.env.SENDGRID_API_KEY) return 'sendgrid';
+  if (process.env.EMAIL_SMTP_HOST) return 'smtp';
   return '';
 }
 
@@ -213,7 +216,7 @@ export function emailProviderStatus() {
       provider: provider || null,
       missing: provider
         ? [`credentials for EMAIL_PROVIDER=${provider}`]
-        : ['EMAIL_PROVIDER or provider credentials (RESEND_API_KEY+RESEND_FROM / SENDGRID_API_KEY+SENDGRID_FROM)'],
+        : ['EMAIL_PROVIDER or provider credentials (RESEND_API_KEY+RESEND_FROM / SENDGRID_API_KEY+SENDGRID_FROM / EMAIL_SMTP_HOST+EMAIL_SMTP_FROM)'],
     };
   }
   const missing = (EMAIL_PROVIDER_REQUIREMENTS[provider] || []).filter((key) => !process.env[key]);
@@ -254,7 +257,23 @@ async function sendgridSend(email, otp) {
   if (!response.ok) throw new Error(`SendGrid failed (${response.status}): ${body.slice(0, 200)}`);
 }
 
-const EMAIL_PROVIDERS = { resend: resendSend, sendgrid: sendgridSend };
+async function smtpSend(email, otp) {
+  const { default: nodemailer } = await import('nodemailer');
+  const transporter = nodemailer.createTransport({
+    host: process.env.EMAIL_SMTP_HOST,
+    port: Number(process.env.EMAIL_SMTP_PORT || 587),
+    secure: Number(process.env.EMAIL_SMTP_PORT || 587) === 465,
+    auth: process.env.EMAIL_SMTP_USER
+      ? { user: process.env.EMAIL_SMTP_USER, pass: process.env.EMAIL_SMTP_PASS }
+      : undefined,
+  });
+  const from = process.env.EMAIL_SMTP_FROM;
+  if (!from) throw new Error('EMAIL_SMTP_FROM is not configured');
+  const { subject, text, html } = emailMessage(otp);
+  await transporter.sendMail({ from, to: email, subject, text, html });
+}
+
+const EMAIL_PROVIDERS = { resend: resendSend, sendgrid: sendgridSend, smtp: smtpSend };
 
 // Sends the OTP email. Throws a descriptive Error when the provider is
 // unconfigured or the gateway rejects the request.
@@ -263,7 +282,7 @@ export async function sendOtpEmail(email, otp) {
   const send = EMAIL_PROVIDERS[provider];
   if (!send) {
     throw new Error(
-      'Email provider not configured — set EMAIL_PROVIDER plus credentials (RESEND_API_KEY + RESEND_FROM / SENDGRID_API_KEY + SENDGRID_FROM)',
+      'Email provider not configured — set EMAIL_PROVIDER plus credentials (RESEND_API_KEY + RESEND_FROM / SENDGRID_API_KEY + SENDGRID_FROM / EMAIL_SMTP_HOST + EMAIL_SMTP_FROM)',
     );
   }
   await send(email, otp);
