@@ -1,12 +1,6 @@
 import { useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import {
-  Alert,
-  btnGhost,
-  btnPrimary,
-  inputClass,
-  labelClass,
-} from "../components/ui";
+import { Alert, btnGhost, btnPrimary, inputClass, labelClass } from "../components/ui";
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { homePath } from "../lib/format";
@@ -23,7 +17,7 @@ export default function Login() {
   const [newPassword, setNewPassword] = useState("");
   const [info, setInfo] = useState("");
 
-  if (user?.role) return <Navigate to={homePath(user.role)} replace />;
+  if (user) return <Navigate to={homePath(user.role)} replace />;
 
   async function submit(event) {
     event.preventDefault();
@@ -31,11 +25,6 @@ export default function Login() {
     setError("");
     try {
       const account = await login(email, password);
-      if (!account?.role) {
-        throw new Error(
-          "Server kadun user data milala nahi. API URL kinva Backend tapasa.",
-        );
-      }
       navigate(homePath(account.role), { replace: true });
     } catch (err) {
       setError(err.message);
@@ -59,7 +48,7 @@ export default function Login() {
           ? `OTP sent. (Dev mode) Your code is ${result.otp} — valid for ${Math.round(result.expiresInSeconds / 60)} minutes.`
           : result.channel === "sms" || result.channel === "email"
             ? `OTP sent to your registered ${result.channel === "sms" ? "mobile number" : "email address"} — valid for ${Math.round((result.expiresInSeconds || 600) / 60)} minutes.`
-            : result.message,
+            : result.message
       );
       setMode("forgot2");
     } catch (err) {
@@ -78,9 +67,7 @@ export default function Login() {
         method: "POST",
         body: { identifier: email, otp, newPassword },
       });
-      setInfo(
-        result.message || "Password updated. Sign in with your new password.",
-      );
+      setInfo(result.message || "Password updated. Sign in with your new password.");
       setMode("login");
       setPassword("");
       setOtp("");
@@ -132,9 +119,7 @@ export default function Login() {
             <div className="mt-6 space-y-4">
               <Alert>{error}</Alert>
               {info && (
-                <div className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-                  {info}
-                </div>
+                <div className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{info}</div>
               )}
               <label className="block">
                 <span className={labelClass}>Email or Phone Number</span>
@@ -187,12 +172,9 @@ export default function Login() {
             onSubmit={requestOtp}
             className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 shadow-sm"
           >
-            <h2 className="text-2xl font-semibold text-slate-900">
-              Reset password
-            </h2>
+            <h2 className="text-2xl font-semibold text-slate-900">Reset password</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Enter your registered email or phone number — we'll send a 6-digit
-              OTP.
+              Enter your registered email or phone number — we'll send a 6-digit OTP.
             </p>
             <div className="mt-6 space-y-4">
               <Alert>{error}</Alert>
@@ -207,11 +189,7 @@ export default function Login() {
                   placeholder="you@kpindustries.com or 98765 01002"
                 />
               </label>
-              <button
-                className={`${btnPrimary} w-full`}
-                disabled={busy}
-                type="submit"
-              >
+              <button className={`${btnPrimary} w-full`} disabled={busy} type="submit">
                 {busy ? "Sending OTP…" : "Send OTP"}
               </button>
               <button
@@ -238,9 +216,7 @@ export default function Login() {
             <div className="mt-6 space-y-4">
               <Alert>{error}</Alert>
               {info && (
-                <div className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-800">
-                  {info}
-                </div>
+                <div className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-800">{info}</div>
               )}
               <label className="block">
                 <span className={labelClass}>6-digit OTP</span>
@@ -250,9 +226,7 @@ export default function Login() {
                   inputMode="numeric"
                   maxLength={6}
                   value={otp}
-                  onChange={(event) =>
-                    setOtp(event.target.value.replace(/\D/g, ""))
-                  }
+                  onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
                   required
                   placeholder="123456"
                 />
@@ -270,11 +244,7 @@ export default function Login() {
                   placeholder="At least 6 characters"
                 />
               </label>
-              <button
-                className={`${btnPrimary} w-full`}
-                disabled={busy}
-                type="submit"
-              >
+              <button className={`${btnPrimary} w-full`} disabled={busy} type="submit">
                 {busy ? "Updating…" : "Reset password"}
               </button>
               <button

@@ -34,11 +34,8 @@ export async function api(path, { method = "GET", body, formData, timeout } = {}
     if (err?.name === "AbortError") {
       throw new Error("The server took too long to respond. Please try again.");
     }
-    const isNative = typeof window !== "undefined" && window.Capacitor?.isNativePlatform?.();
     throw new Error(
-      isNative
-        ? "Cannot reach the KP Industries server. Check your internet connection and try again."
-        : "Cannot reach the KP Industries server. Start it on port 5000.",
+      "Cannot reach the KP Industries server. Start it on port 5000.",
     );
   } finally {
     if (timer) clearTimeout(timer);
