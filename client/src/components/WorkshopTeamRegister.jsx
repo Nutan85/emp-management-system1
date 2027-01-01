@@ -3,7 +3,7 @@ import { api } from '../api';
 import { Avatar, Badge, Field, Modal, btnGhost, btnPrimary, inputClass } from './ui';
 import { currentMonthInput, prettyDate, todayInput } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
-import { CheckCircle2, MapPin, Pencil, XCircle } from 'lucide-react';
+import { CheckCircle2, MapPin, Pencil, Search, X, XCircle } from 'lucide-react';
 
 const DAY_CARDS = [
   ['total', 'Staff Count'],
@@ -86,6 +86,8 @@ export default function WorkshopTeamRegister() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
   const [expanded, setExpanded] = useState(null);
+  const [query, setQuery] = useState('');
+  const [bulkStatus, setBulkStatus] = useState('Present');
   const [detail, setDetail] = useState(null); // { employee, attendance, status, recent, date }
   const [markForm, setMarkForm] = useState(null);
   const [decision, setDecision] = useState(null); // { employeeId, employeeName, date, action, reason }
@@ -122,6 +124,40 @@ export default function WorkshopTeamRegister() {
   const isMonth = data?.mode === 'month';
   const selfId = String(user?._id || user?.id || '');
   const isSelf = (employee) => String(employee?._id || '') === selfId;
+
+  const queryText = query.trim().toLowerCase();
+  const visibleRows = !data
+    ? []
+    : data.rows.filter((row) => {
+        if (!queryText) return true;
+        const employee = row.employee || {};
+        return [employee.name, employee.employeeId, employee.employeeCode, employee.designation]
+          .some((field) => String(field || '').toLowerCase().includes(queryText));
+      });
+
+  async function submitMarkAll() {
+    setBusy('markall');
+    setError('');
+    setMessage('');
+    try {
+      const payload = await api('/attendance/mark-all', {
+        method: 'POST',
+        body: {
+          date,
+          status: bulkStatus,
+          employeeIds: visibleRows.map((row) => row.employee._id),
+        },
+      });
+      setMessage(
+        `Marked ${payload.marked ?? visibleRows.length} staff member${(payload.marked ?? visibleRows.length) === 1 ? '' : 's'} as ${payload.status || bulkStatus} for ${prettyDate(date)}.`,
+      );
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy('');
+    }
+  }
 
   function openMark(employee, day, attendance) {
     setMarkForm({
@@ -267,6 +303,53 @@ export default function WorkshopTeamRegister() {
         <span className="text-xs text-slate-400">Helper · Labour · Welder staff only</span>
       </div>
 
+      {data && (
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="relative min-w-0 flex-1">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search by name, ID or designation (Helper, Labour, Welder)"
+              className={`${inputClass} min-h-[44px] pl-9 pr-9`}
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setQuery('')}
+                className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+          {mode === 'day' && (
+            <div className="flex items-center gap-2">
+              <select
+                value={bulkStatus}
+                onChange={(event) => setBulkStatus(event.target.value)}
+                className={`${inputClass} min-h-[44px] w-auto`}
+                aria-label="Bulk attendance status"
+              >
+                <option value="Present">Present</option>
+                <option value="Half Day">Half Shift</option>
+                <option value="Absent">Absent</option>
+              </select>
+              <button
+                type="button"
+                className={`${btnPrimary} min-h-[44px] whitespace-nowrap`}
+                disabled={busy === 'markall' || visibleRows.length === 0}
+                onClick={submitMarkAll}
+              >
+                {busy === 'markall' ? 'Marking…' : `Mark All${queryText ? ` (${visibleRows.length})` : ''}`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {error && (
         <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           {error}
@@ -314,7 +397,7 @@ export default function WorkshopTeamRegister() {
                 </thead>
                 <tbody>
                   {isMonth
-                    ? data.rows.map((row) => {
+                    ? visibleRows.map((row) => {
                         const open = expanded === row.employee._id;
                         const marked = (row.days || []).length;
                         return (
@@ -395,7 +478,7 @@ export default function WorkshopTeamRegister() {
                           </Fragment>
                         );
                       })
-                    : data.rows.map((row) => {
+                    : visibleRows.map((row) => {
                         const open = expanded === row.employee._id;
                         return (
                           <Fragment key={row.employee._id}>
@@ -469,10 +552,10 @@ export default function WorkshopTeamRegister() {
                           </Fragment>
                         );
                       })}
-                  {data.rows.length === 0 && (
+                  {visibleRows.length === 0 && (
                     <tr>
                       <td className="px-4 py-8 text-sm text-slate-400" colSpan={isMonth ? 9 : 8}>
-                        No Helper / Labour / Welder staff found.
+                        {queryText ? `No staff match "${query}".` : 'No Helper / Labour / Welder staff found.'}
                       </td>
                     </tr>
                   )}
@@ -483,7 +566,7 @@ export default function WorkshopTeamRegister() {
 
           {/* Mobile stacked cards */}
           <div className="mt-4 space-y-3 md:hidden">
-            {data.rows.map((row) => {
+            {visibleRows.map((row) => {
               return (
                 <div key={row.employee._id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                   <div className="flex items-start gap-3">
@@ -609,9 +692,9 @@ export default function WorkshopTeamRegister() {
                 </div>
               );
             })}
-            {data.rows.length === 0 && (
+            {visibleRows.length === 0 && (
               <p className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-400">
-                No Helper / Labour / Welder staff found.
+                {queryText ? `No staff match "${query}".` : 'No Helper / Labour / Welder staff found.'}
               </p>
             )}
           </div>

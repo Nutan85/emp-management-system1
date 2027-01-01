@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import Attendance from '../models/Attendance.js';
 import User from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -589,7 +590,22 @@ router.post('/remark', requireAttendanceManager, async (req, res, next) => {
 router.post('/mark-all', requireAttendanceManager, async (req, res, next) => {
   try {
     const day = parseDateInput(req.body.date);
-    const employees = await User.find({ ...attendanceScope(req.user, req.body.managerId, await isScopedSupervisor(req.user)), status: 'Active' });
+    const scoped = await isScopedSupervisor(req.user);
+    const status = ATTENDANCE_STATUSES.includes(req.body.status) ? req.body.status : 'Present';
+    // Optional subset (e.g. the rows currently visible after a search filter).
+    // Ids are still intersected with the caller's attendance scope.
+    const idFilter = Array.isArray(req.body.employeeIds) && req.body.employeeIds.length
+      ? req.body.employeeIds.filter((id) => mongoose.isValidObjectId(id))
+      : null;
+    const query = {
+      ...attendanceScope(req.user, req.body.managerId, scoped),
+      status: 'Active',
+    };
+    if (idFilter) query._id = { $in: idFilter };
+    // The scoped Workshop Incharge never bulk-marks his own record.
+    if (scoped) query._id = { ...(query._id || {}), $ne: req.user.id };
+    const employees = await User.find(query);
+    const withPunches = status === 'Present' || status === 'Half Day' || status === 'Late Commers';
     for (const employee of employees) {
       const existing = await Attendance.findOne({ employeeId: employee._id, date: day });
       if (existing?.status === 'On Leave') continue;
@@ -598,11 +614,11 @@ router.post('/mark-all', requireAttendanceManager, async (req, res, next) => {
           employeeId: employee._id,
           managerId: employee.managerId || null,
           date: day,
-          status: 'Present',
-          punchInTime: '09:30 AM',
-          punchOutTime: '06:30 PM',
-          totalHours: '09h 00m',
-          breakHours: '00h 30m',
+          status,
+          punchInTime: withPunches ? '09:30 AM' : '',
+          punchOutTime: withPunches ? '06:30 PM' : '',
+          totalHours: withPunches ? '09h 00m' : '00h 00m',
+          breakHours: withPunches ? '00h 30m' : '00h 00m',
           isLate: false,
           lateMinutes: 0,
           overtimeMinutes: 0,
@@ -610,16 +626,22 @@ router.post('/mark-all', requireAttendanceManager, async (req, res, next) => {
         continue;
       }
       existing.managerId = employee.managerId || null;
-      existing.status = 'Present';
-      if (!existing.punchInTime) existing.punchInTime = '09:30 AM';
-      if (!existing.punchOutTime) {
-        existing.punchOutTime = '06:30 PM';
-        existing.totalHours = '09h 00m';
-        existing.breakHours = '00h 30m';
+      existing.status = status;
+      if (withPunches) {
+        if (!existing.punchInTime) existing.punchInTime = '09:30 AM';
+        if (!existing.punchOutTime) {
+          existing.punchOutTime = '06:30 PM';
+          existing.totalHours = '09h 00m';
+          existing.breakHours = '00h 30m';
+        }
       }
       await existing.save();
     }
-    res.json(await rollCall(toDateKey(day), req.user, req.body.managerId, await isScopedSupervisor(req.user)));
+    res.json({
+      ...(await rollCall(toDateKey(day), req.user, req.body.managerId, scoped)),
+      marked: employees.length,
+      status,
+    });
   } catch (error) {
     next(error);
   }
