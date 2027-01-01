@@ -96,13 +96,13 @@ export default function ManagerLayout() {
   );
 
   return (
-    <div className="min-h-screen bg-[#f6f7fb]">
+    <div className="min-h-screen overflow-x-hidden bg-[#f6f7fb]">
       <aside className="fixed inset-y-0 left-0 hidden w-[260px] lg:block">{nav}</aside>
       {open && <button className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden" aria-label="Close menu" onClick={() => setOpen(false)} />}
       <aside className={`fixed inset-y-0 left-0 z-50 w-[260px] bg-white transition lg:hidden ${open ? 'translate-x-0' : '-translate-x-full'}`}>
         {nav}
       </aside>
-      <div className="lg:pl-[260px]">
+      <div className="min-w-0 lg:pl-[260px]">
         <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200/80 bg-white/90 px-4 py-3 backdrop-blur sm:px-6">
           <button type="button" className="rounded-xl border border-slate-200 p-2 lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu size={18} />
@@ -120,7 +120,7 @@ export default function ManagerLayout() {
             Sign out
           </button>
         </header>
-        <main className="px-4 py-6 sm:px-6 lg:px-8">
+        <main className="min-w-0 px-4 py-6 sm:px-6 lg:px-8">
           <ModuleGate><Outlet /></ModuleGate>
         </main>
       </div>

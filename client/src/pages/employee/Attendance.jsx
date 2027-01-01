@@ -240,7 +240,8 @@ export default function EmployeeAttendance() {
         </div>
       </div>
 
-      <div className="mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+      <div className="mb-4 overflow-x-auto whitespace-nowrap rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+        <div className="inline-flex">
         {[
           ['history', 'History & punches'],
           ['punch', 'Mark attendance'],
@@ -251,13 +252,14 @@ export default function EmployeeAttendance() {
             key={value}
             type="button"
             onClick={() => setTab(value)}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-semibold transition ${
               tab === value ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
             }`}
           >
             {label}
           </button>
         ))}
+        </div>
       </div>
 
       <Alert>{error}</Alert>
@@ -268,7 +270,7 @@ export default function EmployeeAttendance() {
       {tab === 'team' ? (
         <WorkshopTeamRegister />
       ) : tab === 'regularization' ? (
-        <RegularizationPanel />
+        <RegularizationPanel reviewer={workshopLead} />
       ) : tab === 'punch' ? (
         <div className="grid gap-4 lg:grid-cols-3">
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2">
@@ -423,7 +425,7 @@ export default function EmployeeAttendance() {
         </div>
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
               ['Present (filter)', stats.present, 'text-emerald-700 bg-emerald-50'],
               ['Half day (filter)', stats.halfDay, 'text-amber-700 bg-amber-50'],

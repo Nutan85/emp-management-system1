@@ -3,6 +3,7 @@ import { CalendarClock, CheckCircle2, Send, ShieldCheck, XCircle } from 'lucide-
 import { api } from '../api';
 import { Alert, Badge, Field, Spinner, btnGhost, btnPrimary, inputClass } from './ui';
 import { prettyDate, todayInput } from '../lib/format';
+import { useAuth } from '../context/AuthContext';
 
 const STATUS_FILTERS = ['All', 'Pending', 'Marked', 'Granted', 'Completed', 'Rejected'];
 
@@ -24,7 +25,10 @@ const toDisplayTime = (value) => {
 const actionBtn =
   'inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50';
 
-export default function RegularizationPanel({ admin = false }) {
+export default function RegularizationPanel({ admin = false, reviewer = false }) {
+  const { user } = useAuth();
+  const canReview = admin || reviewer;
+  const selfId = String(user?._id || user?.id || '');
   const [requests, setRequests] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -204,7 +208,7 @@ export default function RegularizationPanel({ admin = false }) {
         </section>
       )}
 
-      {admin && (
+      {canReview && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -323,7 +327,7 @@ export default function RegularizationPanel({ admin = false }) {
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 {[
-                  ...(admin ? ['Employee'] : []),
+                  ...(canReview ? ['Employee'] : []),
                   'Date',
                   'Requested',
                   'Reason',
@@ -338,7 +342,7 @@ export default function RegularizationPanel({ admin = false }) {
             <tbody>
               {visible.map((request) => (
                 <tr key={request._id} className="border-t border-slate-100 align-top">
-                  {admin && (
+                  {canReview && (
                     <td className="px-4 py-3">
                       <p className="font-medium">{request.employeeId?.name}</p>
                       <p className="text-xs text-slate-400">
@@ -359,7 +363,7 @@ export default function RegularizationPanel({ admin = false }) {
                     ) : null}
                   </td>
                   <td className="px-4 py-3">
-                    {admin && request.status === 'Pending' ? (
+                    {canReview && request.status === 'Pending' && String(request.employeeId?._id) !== selfId ? (
                       <div className="flex flex-wrap gap-1.5">
                         <button type="button" className={actionBtn} onClick={() => openDecision(request, 'mark')}>
                           <CheckCircle2 size={13} /> Mark
@@ -371,7 +375,7 @@ export default function RegularizationPanel({ admin = false }) {
                           <XCircle size={13} /> Reject
                         </button>
                       </div>
-                    ) : !admin && request.status === 'Granted' ? (
+                    ) : request.status === 'Granted' && String(request.employeeId?._id) === selfId ? (
                       <button
                         type="button"
                         className={actionBtn}
@@ -380,8 +384,10 @@ export default function RegularizationPanel({ admin = false }) {
                       >
                         <CheckCircle2 size={13} /> {busy === request._id ? 'Marking…' : 'Mark attendance'}
                       </button>
-                    ) : !admin && request.status === 'Pending' ? (
+                    ) : !canReview && request.status === 'Pending' ? (
                       <span className="text-xs font-medium text-amber-700">Awaiting admin review</span>
+                    ) : request.status === 'Pending' && String(request.employeeId?._id) === selfId ? (
+                      <span className="text-xs font-medium text-amber-700">Awaiting review</span>
                     ) : (
                       <span className="text-xs font-medium text-slate-400">Finalized</span>
                     )}

@@ -85,7 +85,7 @@ export default function AdminLayout() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f3f5f9]">
+    <div className="min-h-screen overflow-x-hidden bg-[#f3f5f9]">
       <aside className="fixed inset-y-0 left-0 hidden w-[268px] lg:block">
         <SideNav />
       </aside>
@@ -93,7 +93,7 @@ export default function AdminLayout() {
       <aside className={`fixed inset-y-0 left-0 z-50 w-[268px] transition lg:hidden ${open ? 'translate-x-0' : '-translate-x-full'}`}>
         <SideNav onNavigate={() => setOpen(false)} />
       </aside>
-      <div className="lg:pl-[268px]">
+      <div className="min-w-0 lg:pl-[268px]">
         <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-slate-200/80 bg-white/90 px-4 py-3 backdrop-blur sm:px-6">
           <button type="button" className="rounded-xl border border-slate-200 p-2 lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu size={18} />
@@ -125,7 +125,7 @@ export default function AdminLayout() {
             </button>
           </div>
         </header>
-        <main className="px-4 py-6 sm:px-6 lg:px-8">
+        <main className="min-w-0 px-4 py-6 sm:px-6 lg:px-8">
           <ModuleGate><Outlet /></ModuleGate>
         </main>
       </div>

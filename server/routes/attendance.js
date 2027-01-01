@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import Attendance from '../models/Attendance.js';
 import User from '../models/User.js';
-import { requireAuth, requireManagerOrAdmin } from '../middleware/auth.js';
+import { requireAuth } from '../middleware/auth.js';
 import { upload } from '../middleware/upload.js';
 import { employeeScope, managesEmployee } from '../utils/team.js';
 import { saveUpload } from '../utils/mediaStore.js';
@@ -22,37 +22,26 @@ import {
   toDateKey,
 } from '../utils/time.js';
 import { requireModule } from '../utils/permissions.js';
+import {
+  SCOPED_ATTENDANCE_REGEX,
+  isScopedDesignations,
+  isScopedSupervisor,
+} from '../utils/workshopScope.js';
 
 const router = Router();
 router.use(requireAuth);
 router.use(requireModule('attendance'));
 
-// Firoz Ahmad (Workshop Incharge, employee code 10007) only oversees field
-// staff — his attendance view is limited to Helper / Labour / Welder records.
-const SCOPED_ATTENDANCE_DESIGNATIONS = ['Helper', 'Labour', 'Labor', 'Welder'];
-const SCOPED_ATTENDANCE_REGEX = SCOPED_ATTENDANCE_DESIGNATIONS.map(
-  (designation) => new RegExp(`^${designation}$`, 'i'),
-);
-
-function isScopedDesignations(designation) {
-  return SCOPED_ATTENDANCE_REGEX.some((regex) => regex.test(String(designation || '')));
-}
-
-// req.user is only the JWT payload ({ id, role }) — fall back to the user
-// document so the check works regardless of token contents.
-async function isScopedSupervisor(user) {
-  if (
-    String(user?.employeeId || '') === '10007' ||
-    /fir[ozj]+\s*ahmad/i.test(String(user?.name || ''))
-  ) {
-    return true;
+// Managers/admins keep full access; the scoped Workshop Incharge (Firoz
+// Ahmad) is an employee-role account, so manager-only routes also admit him.
+async function requireAttendanceManager(req, res, next) {
+  try {
+    if (req.user?.role === 'admin' || req.user?.role === 'manager') return next();
+    if (await isScopedSupervisor(req.user)) return next();
+    return res.status(403).json({ message: 'Manager or admin access required' });
+  } catch (error) {
+    next(error);
   }
-  if (!user?.id) return false;
-  const doc = await User.findById(user.id).select('employeeId name').lean();
-  return (
-    String(doc?.employeeId || '') === '10007' ||
-    /fir[ozj]+\s*ahmad/i.test(String(doc?.name || ''))
-  );
 }
 
 function attendanceScope(user, managerId, scoped) {
@@ -184,7 +173,7 @@ async function rollRange(fromStr, toStr, user, managerId, scoped) {
   };
 }
 
-router.get('/', requireManagerOrAdmin, async (req, res, next) => {
+router.get('/', requireAttendanceManager, async (req, res, next) => {
   try {
     const scoped = await isScopedSupervisor(req.user);
     if (req.query.from && req.query.to) {
@@ -251,6 +240,23 @@ router.patch('/me/overtime-reason', async (req, res, next) => {
   }
 });
 
+// Approve/reject decisions are stored as remark entries (schema unchanged):
+// "[APPROVED]" or "[REJECTED] <reason>". The latest one wins.
+function reviewFromRemarks(remarks) {
+  const list = Array.isArray(remarks) ? remarks : [];
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const match = String(list[index]?.text || '').match(/^\[(APPROVED|REJECTED)\]\s*(.*)$/);
+    if (!match) continue;
+    return {
+      status: match[1] === 'APPROVED' ? 'Approved' : 'Rejected',
+      reason: match[2] || '',
+      by: list[index]?.authorName || '',
+      at: list[index]?.createdAt || null,
+    };
+  }
+  return null;
+}
+
 function slimTeamLog(log) {
   return {
     date: toDateKey(log.date),
@@ -265,6 +271,7 @@ function slimTeamLog(log) {
     isLate: Boolean(log.isLate),
     lateMinutes: log.lateMinutes || 0,
     snapshotUrl: log.snapshotUrl || '',
+    review: reviewFromRemarks(log.remarks),
   };
 }
 
@@ -397,7 +404,7 @@ router.get('/team', async (req, res, next) => {
   }
 });
 
-router.get('/logs/:employeeId', requireManagerOrAdmin, async (req, res, next) => {
+router.get('/logs/:employeeId', requireAttendanceManager, async (req, res, next) => {
   try {
     const employee = await User.findById(req.params.employeeId);
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
@@ -501,9 +508,9 @@ router.post('/punch', upload.single('snapshot'), async (req, res, next) => {
 const ATTENDANCE_STATUSES = ['Present', 'Absent', 'Half Day', 'Late Commers', 'On Leave'];
 
 // Manual correction of a single day's attendance from the employee detail page.
-router.put('/log', requireManagerOrAdmin, async (req, res, next) => {
+router.put('/log', requireAttendanceManager, async (req, res, next) => {
   try {
-    const employee = await User.findById(req.body.employeeId).select('role managerId');
+    const employee = await User.findById(req.body.employeeId).select('role managerId designation');
     if (!employee || employee.role !== 'employee') {
       return res.status(404).json({ message: 'Employee not found' });
     }
@@ -537,13 +544,19 @@ router.put('/log', requireManagerOrAdmin, async (req, res, next) => {
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
+    const note = String(req.body.note || req.body.remark || '').trim().slice(0, 300);
+    if (note) {
+      const author = await User.findById(req.user.id).select('name').lean();
+      record.remarks.push({ text: note, authorName: author?.name || 'Admin' });
+      await record.save();
+    }
     res.json({ attendance: record });
   } catch (error) {
     next(error);
   }
 });
 
-router.post('/remark', requireManagerOrAdmin, async (req, res, next) => {
+router.post('/remark', requireAttendanceManager, async (req, res, next) => {
   try {
     const text = String(req.body.text || '').trim();
     if (!text) return res.status(400).json({ message: 'Remark text is required' });
@@ -573,7 +586,7 @@ router.post('/remark', requireManagerOrAdmin, async (req, res, next) => {
   }
 });
 
-router.post('/mark-all', requireManagerOrAdmin, async (req, res, next) => {
+router.post('/mark-all', requireAttendanceManager, async (req, res, next) => {
   try {
     const day = parseDateInput(req.body.date);
     const employees = await User.find({ ...attendanceScope(req.user, req.body.managerId, await isScopedSupervisor(req.user)), status: 'Active' });
@@ -607,6 +620,50 @@ router.post('/mark-all', requireManagerOrAdmin, async (req, res, next) => {
       await existing.save();
     }
     res.json(await rollCall(toDateKey(day), req.user, req.body.managerId, await isScopedSupervisor(req.user)));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Approve or reject a single day's attendance entry. The decision is recorded
+// as a remark ("[APPROVED]" / "[REJECTED] <reason>") so no schema change is
+// needed; the latest decision wins. Self-approval is blocked.
+router.post('/entry-decision', requireAttendanceManager, async (req, res, next) => {
+  try {
+    const action = req.body.action === 'reject' ? 'reject' : req.body.action === 'approve' ? 'approve' : '';
+    if (!action) return res.status(400).json({ message: 'Choose approve or reject' });
+    const employee = await User.findById(req.body.employeeId).select('role managerId name designation');
+    if (!employee || employee.role !== 'employee') {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+    const scoped = await isScopedSupervisor(req.user);
+    if (!canManageAttendance(req.user, employee, scoped)) {
+      return res.status(403).json({ message: 'This employee is not in your team' });
+    }
+    if (String(employee._id) === String(req.user.id)) {
+      return res.status(403).json({ message: 'You cannot approve or reject your own attendance' });
+    }
+    const reason = String(req.body.reason || '').trim().slice(0, 300);
+    if (action === 'reject' && !reason) {
+      return res.status(400).json({ message: 'Add a reason for the rejection' });
+    }
+    const day = parseDateInput(req.body.date);
+    const record = await Attendance.findOne({ employeeId: employee._id, date: day });
+    if (!record) {
+      return res.status(404).json({ message: 'No attendance entry exists for this date' });
+    }
+    const author = await User.findById(req.user.id).select('name').lean();
+    const authorName = author?.name || 'Admin';
+    record.remarks.push({
+      text: action === 'approve' ? '[APPROVED]' : `[REJECTED] ${reason}`,
+      authorName,
+    });
+    await record.save();
+    res.json({
+      attendance: record,
+      review: reviewFromRemarks(record.remarks),
+      message: action === 'approve' ? 'Attendance approved' : 'Attendance rejected',
+    });
   } catch (error) {
     next(error);
   }

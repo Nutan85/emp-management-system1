@@ -2,7 +2,12 @@ import { Router } from 'express';
 import AttendanceRegularization from '../models/AttendanceRegularization.js';
 import Attendance from '../models/Attendance.js';
 import User from '../models/User.js';
-import { requireAdmin, requireAuth } from '../middleware/auth.js';
+import { requireAuth } from '../middleware/auth.js';
+import {
+  SCOPED_ATTENDANCE_REGEX,
+  isScopedDesignations,
+  isScopedSupervisor,
+} from '../utils/workshopScope.js';
 import {
   formatDuration,
   lateMinutesOn,
@@ -90,7 +95,23 @@ function populateRequest(query) {
 
 router.get('/', async (req, res, next) => {
   try {
-    const filter = await recordFilter(req.user, { managerField: 'managerId' });
+    let filter = await recordFilter(req.user, { managerField: 'managerId' });
+    // The scoped Workshop Incharge (employee role) reviews regularization
+    // requests for Helper / Labour / Welder staff plus his own.
+    if (req.user.role === 'employee' && (await isScopedSupervisor(req.user))) {
+      const scopedEmployees = await User.find({
+        role: 'employee',
+        designation: { $in: SCOPED_ATTENDANCE_REGEX },
+        isExEmployee: { $ne: true },
+      }).select('_id');
+      filter = {
+        $or: [
+          { employeeId: { $in: scopedEmployees.map((member) => member._id) } },
+          { employeeId: req.user.id },
+          { managerId: req.user.id },
+        ],
+      };
+    }
     const requests = await populateRequest(
       AttendanceRegularization.find(filter).sort({ createdAt: -1 })
     );
@@ -149,8 +170,10 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-// Admin decides: mark attendance directly, grant the employee self-marking access, or reject.
-router.post('/:id/decision', requireAdmin, async (req, res, next) => {
+// Admin or the scoped Workshop Incharge decides: mark attendance directly,
+// grant the employee self-marking access, or reject. Scoped supervisors may
+// only decide requests for Helper / Labour / Welder staff, never their own.
+router.post('/:id/decision', async (req, res, next) => {
   try {
     const action = req.body.action;
     if (!['mark', 'grant', 'reject'].includes(action)) {
@@ -161,7 +184,20 @@ router.post('/:id/decision', requireAdmin, async (req, res, next) => {
     if (request.status !== 'Pending') {
       return res.status(409).json({ message: 'This regularization request is already finalized' });
     }
-    const admin = await User.findById(req.user.id).select('name role');
+    let reviewerRole = 'Admin';
+    if (req.user.role !== 'admin') {
+      const employee = request.employeeId;
+      const employeeId = employee?._id || employee;
+      const allowed =
+        (await isScopedSupervisor(req.user)) &&
+        isScopedDesignations(employee?.designation) &&
+        String(employeeId) !== String(req.user.id);
+      if (!allowed) {
+        return res.status(403).json({ message: 'This request is outside your workshop scope' });
+      }
+      reviewerRole = 'Workshop Incharge';
+    }
+    const admin = await User.findById(req.user.id).select('name role designation');
     const remark = String(req.body.remark || '').trim();
     if (action === 'reject' && !remark) {
       return res.status(400).json({ message: 'Add a remark explaining the rejection' });
@@ -195,7 +231,7 @@ router.post('/:id/decision', requireAdmin, async (req, res, next) => {
     request.adminRemark = remark;
     request.resolvedBy = req.user.id;
     request.resolvedByName = admin?.name || 'Admin';
-    request.resolvedByRole = 'Admin';
+    request.resolvedByRole = reviewerRole;
     request.decidedAt = new Date();
     await request.save();
     request.employeeId = await User.findById(request.employeeId).select(
